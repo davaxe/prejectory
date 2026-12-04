@@ -1,40 +1,35 @@
 """Combine several local exports into one weighted, shuffled dataset.
 
-A [`MixedDataset`][prejectory.io.MixedDataset] concatenates the records of
-several sources behind one index. A [`MixedSampler`][prejectory.io.MixedSampler]
-decides which of those records each epoch visits, and in what order: it
-applies each source's weighting, shuffles all sources together, and splits the
-epoch between distributed ranks.
+[`MixedDataset`][prejectory.io.MixedDataset] and
+[`MixedSampler`][prejectory.io.MixedSampler] are framework-neutral. To use
+them with PyTorch, pass the sampler to `DataLoader`.
 
-``python
+```python
 from torch.utils.data import DataLoader
 
-from prejectory.io import MixedDataset, MixedSampler, MixSource
+from prejectory.io import MixedDataset, MixSource
 from prejectory.io.adapters.torch import TorchSceneDataset
 
 mix = MixedDataset([
     MixSource("processed/argoverse2", split="train"),
-    MixSource("processed/eth", split="train", repeat=4),
-    MixSource("processed/highd", split="train", samples=20_000),
+    MixSource("processed/eth", split="train"),
 ])
-sampler = MixedSampler(mix, seed=0)
+sampler = mix.sampler(weights=[3, 1], epoch_size=20_000, seed=0)
 loader = DataLoader(TorchSceneDataset(mix), sampler=sampler, batch_size=32, num_workers=4)
 for epoch in range(epochs):
     sampler.set_epoch(epoch)
     for batch in loader: ...
-``
-
-Both classes are framework-neutral; the sampler is a plain iterable of
-indices, which Torch's ``DataLoader`` accepts as ``sampler``.
+```
 """
 
 from __future__ import annotations
 
 import math
-import sys
 from bisect import bisect_right
 from dataclasses import dataclass
+from fractions import Fraction
 from itertools import accumulate
+from operator import index
 from typing import TYPE_CHECKING, override
 
 import numpy as np
@@ -46,6 +41,7 @@ from prejectory.io.records import SceneRecord
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
     from pathlib import Path
+    from typing import SupportsIndex
 
     import numpy.typing as npt
 
@@ -54,66 +50,27 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class MixSource:
-    """One source of a [`MixedDataset`][prejectory.io.MixedDataset] and its weighting.
-
-    Give at most one of `repeat` and `samples`; with neither, every record is
-    visited once per epoch.
-    """
+    """An export or reader to include in a [`MixedDataset`][prejectory.io.MixedDataset]."""
 
     data: str | Path | DatasetReader[SceneRecord]
     """Export directory, opened with [`open_dataset`][prejectory.io.open_dataset], or a reader."""
     split: DatasetSplit | str | None = None
     """Split to read from an export directory; `None` reads all of them."""
-    repeat: float | None = None
-    """Visits per record per epoch. `2` doubles the source, `0.25` keeps a quarter."""
-    samples: int | None = None
-    """Fixed number of records visited per epoch, whatever the source's size."""
 
     def __post_init__(self) -> None:
-        """Reject conflicting or invalid weighting."""
-        if self.repeat is not None and self.samples is not None:
-            msg = "Give either repeat or samples for a mixed source, not both."
-            raise ValueError(msg)
-        if self.repeat is not None and not (math.isfinite(self.repeat) and self.repeat >= 0):
-            msg = f"Mixed source repeat must be finite and non-negative, got {self.repeat}."
-            raise ValueError(msg)
-        if self.samples is not None and self.samples < 0:
-            msg = f"Mixed source samples must be non-negative, got {self.samples}."
-            raise ValueError(msg)
+        """Validate the requested split."""
         if self.split is not None and isinstance(self.data, DatasetReader):
             msg = "A split can only be selected for an export path, not for a reader."
             raise ValueError(msg)
 
-    def epoch_samples(self, size: int) -> int:
-        """Return how many records a source of `size` records contributes per epoch."""
-        if self.samples is not None:
-            target = self.samples
-        elif self.repeat is not None:
-            target = round(self.repeat * size)
-        else:
-            target = size
-        if target and not size:
-            msg = f"Mixed source {self.data!s} is empty but asks for {target} samples per epoch."
-            raise ValueError(msg)
-        return target
-
 
 class MixedDataset(DatasetReader[SceneRecord]):
-    """Map-style concatenation of several sources' records.
-
-    Index `i` addresses the records of all sources back to back, in the given
-    order. Weighting has no effect on indexing; it is applied by
-    [`MixedSampler`][prejectory.io.MixedSampler].
-
-    Parameters
-    ----------
-    sources : sequence of MixSource, path or reader
-        Sources to combine. A bare path or reader is an unweighted source.
-    """
+    """Map-style dataset that indexes records by concatenating its sources in order."""
 
     def __init__(
         self, sources: Sequence[MixSource | str | Path | DatasetReader[SceneRecord]]
     ) -> None:
+        """Open and concatenate the given sources, export paths, or readers."""
         if not sources:
             msg = "A mixed dataset needs at least one source."
             raise ValueError(msg)
@@ -127,11 +84,6 @@ class MixedDataset(DatasetReader[SceneRecord]):
         self._ends: tuple[int, ...] = tuple(accumulate(self.sizes))
         self.starts: tuple[int, ...] = (0, *self._ends[:-1])
         """Global index of each source's first record."""
-        self.epoch_sizes: tuple[int, ...] = tuple(
-            source.epoch_samples(size)
-            for source, size in zip(self.sources, self.sizes, strict=True)
-        )
-        """Records each source contributes per epoch, after weighting."""
 
     @override
     def __len__(self) -> int:
@@ -151,118 +103,172 @@ class MixedDataset(DatasetReader[SceneRecord]):
         source = bisect_right(self._ends, at)
         return source, at - self.starts[source]
 
+    def sampler(
+        self,
+        *,
+        weights: Sequence[float] | None = None,
+        epoch_size: SupportsIndex | None = None,
+        counts: Sequence[SupportsIndex] | None = None,
+        shuffle: bool = True,
+        seed: int = 0,
+    ) -> MixedSampler:
+        """Create a [`MixedSampler`][prejectory.io.MixedSampler] for this dataset."""
+        return MixedSampler(
+            self,
+            weights=weights,
+            epoch_size=epoch_size,
+            counts=counts,
+            shuffle=shuffle,
+            seed=seed,
+        )
+
 
 class MixedSampler:
-    """Weighted, seeded order of [`MixedDataset`][prejectory.io.MixedDataset] indices per epoch.
+    """Yield seeded indices per epoch from a [`MixedDataset`][prejectory.io.MixedDataset].
 
-    Each epoch, a source that asks for `k` samples from `n` records
-    contributes every record `k // n` times plus a random subset of
-    `k % n` distinct records, drawn anew each epoch so that subsampled
-    sources are covered over several epochs. With `shuffle`, all chosen
-    indices are then shuffled together.
-
-    The order depends only on `seed` and the epoch: call
-    [`set_epoch`][prejectory.io.MixedSampler.set_epoch] before each epoch,
-    with the same seed on every rank.
-
-    Parameters
-    ----------
-    dataset : MixedDataset
-        Dataset whose indices to sample.
-    shuffle : bool
-        Shuffle all sources together. Without it, sources follow each other in
-        order and each source's records keep their stored order.
-    seed : int
-        Seed shared by all ranks.
-    num_replicas, rank : int, optional
-        Distributed world size and this process's rank. By default they are
-        read from an initialized ``torch.distributed`` process group, else 1
-        and 0.
-    drop_last : bool
-        Drop the tail of the epoch so it divides evenly between ranks. By
-        default the tail is padded with indices from the start of the epoch.
+    Each source contributes full passes over its records and a distinct random
+    subset for any remainder. Call `set_epoch` before each epoch to change
+    the sampled subsets and shuffle order.
     """
 
     def __init__(
         self,
         dataset: MixedDataset,
         *,
+        weights: Sequence[float] | None = None,
+        epoch_size: SupportsIndex | None = None,
+        counts: Sequence[SupportsIndex] | None = None,
         shuffle: bool = True,
         seed: int = 0,
-        num_replicas: int | None = None,
-        rank: int | None = None,
-        drop_last: bool = False,
     ) -> None:
-        default_replicas, default_rank = _distributed_defaults()
-        self.num_replicas: int = default_replicas if num_replicas is None else num_replicas
-        self.rank: int = default_rank if rank is None else rank
-        if self.num_replicas < 1 or not 0 <= self.rank < self.num_replicas:
-            msg = f"Invalid rank {self.rank} for {self.num_replicas} replicas."
-            raise ValueError(msg)
+        """Configure sampling. By default, visit every record once per epoch.
+
+        Parameters
+        ----------
+        dataset : MixedDataset
+            Dataset to sample.
+        weights : sequence of float, optional
+            Finite, non-negative relative weights in source order. Zero skips a source.
+            Leftover samples go to the largest fractional shares, with ties in source order.
+        epoch_size : int, optional
+            With `weights`, total samples per epoch.
+            Defaults to the combined size of sources with positive weights.
+        counts : sequence of int, optional
+            Exact non-negative counts in source order. Use this option on its own.
+        shuffle : bool
+            Shuffle all sampled indices together. Otherwise yield them in source order.
+        seed : int
+            Random seed for subsampling and shuffling.
+        """
         self.starts: tuple[int, ...] = dataset.starts
         self.sizes: tuple[int, ...] = dataset.sizes
-        self.epoch_sizes: tuple[int, ...] = dataset.epoch_sizes
+        self.epoch_sizes: tuple[int, ...] = _epoch_sizes(self.sizes, weights, epoch_size, counts)
+        """Sample counts per epoch in source order."""
         self.shuffle: bool = shuffle
         self.seed: int = seed
-        self.drop_last: bool = drop_last
         self.epoch: int = 0
 
     def set_epoch(self, epoch: int) -> None:
         """Select the epoch whose order the next iteration yields."""
         self.epoch = epoch
 
-    @property
-    def total_size(self) -> int:
-        """Indices per epoch across all ranks, after padding or dropping the tail."""
-        samples = sum(self.epoch_sizes)
-        if self.drop_last:
-            return samples - samples % self.num_replicas
-        return math.ceil(samples / self.num_replicas) * self.num_replicas
-
     def __len__(self) -> int:
-        """Return the number of indices this rank yields per epoch."""
-        return self.total_size // self.num_replicas
+        """Return the number of indices per epoch."""
+        return sum(self.epoch_sizes)
 
     def __iter__(self) -> Iterator[int]:
-        """Yield this rank's dataset indices for the current epoch."""
+        """Yield the dataset indices for the current epoch."""
         return iter(self.indices().tolist())
 
     def indices(self) -> npt.NDArray[np.int64]:
-        """Return this rank's dataset indices for the current epoch."""
+        """Return the dataset indices for the current epoch."""
         rng = np.random.default_rng((self.seed, self.epoch))
         chosen = [
             start + _source_indices(size, samples, rng, ordered=not self.shuffle)
             for start, size, samples in zip(self.starts, self.sizes, self.epoch_sizes, strict=True)
         ]
-        order = np.concatenate(chosen) if chosen else np.empty(0, dtype=np.int64)
+        order = np.concatenate(chosen)
         if self.shuffle:
             rng.shuffle(order)
-        total = self.total_size
-        if total > len(order):
-            order = np.resize(order, total)  # Repeats from the start to pad.
-        return order[self.rank : total : self.num_replicas]
+        return order
+
+
+def _epoch_sizes(
+    sizes: tuple[int, ...],
+    weights: Sequence[float] | None,
+    epoch_size: SupportsIndex | None,
+    counts: Sequence[SupportsIndex] | None,
+) -> tuple[int, ...]:
+    if weights is not None and counts is not None:
+        msg = "Choose either weights or counts for MixedSampler."
+        raise ValueError(msg)
+    if weights is None and epoch_size is not None:
+        msg = "epoch_size requires weights."
+        raise ValueError(msg)
+    options = counts if weights is None else weights
+    if options is None:
+        return sizes
+    kind = "count" if weights is None else "weight"
+    if len(options) != len(sizes):
+        msg = f"Provide one {kind} per source."
+        raise ValueError(msg)
+
+    sample_counts = tuple(map(index, counts)) if counts is not None else sizes
+    values = sample_counts if weights is None else weights
+    for source, (size, value) in enumerate(zip(sizes, values, strict=True)):
+        if value < 0 or (weights is not None and not math.isfinite(value)):
+            requirement = "non-negative" if weights is None else "finite and non-negative"
+            msg = f"{kind.capitalize()} for source {source} must be {requirement}."
+            raise ValueError(msg)
+        if value and not size:
+            msg = f"Source {source} is empty but has a positive {kind}."
+            raise ValueError(msg)
+    return sample_counts if weights is None else _weighted_counts(sizes, weights, epoch_size)
+
+
+def _weighted_counts(
+    sizes: tuple[int, ...], weights: Sequence[float], epoch_size: SupportsIndex | None
+) -> tuple[int, ...]:
+    budget = (
+        sum(size for size, weight in zip(sizes, weights, strict=True) if weight > 0)
+        if epoch_size is None
+        else index(epoch_size)
+    )
+    if budget < 0:
+        msg = "epoch_size must be non-negative."
+        raise ValueError(msg)
+    if budget == 0:
+        return (0,) * len(sizes)
+
+    # Keep decimal shares exact when comparing remainders.
+    shares = [Fraction(str(weight)) for weight in weights]
+    total_weight = sum(shares)
+    if total_weight == 0:
+        msg = "A positive epoch_size requires at least one positive weight."
+        raise ValueError(msg)
+    allocations = [divmod(budget * share, total_weight) for share in shares]
+    counts = [count for count, _ in allocations]
+    remaining = budget - sum(counts)
+    order = sorted(range(len(sizes)), key=lambda source: allocations[source][1], reverse=True)
+    for source in order[:remaining]:
+        counts[source] += 1
+    return tuple(counts)
 
 
 def _source_indices(
     size: int, samples: int, rng: np.random.Generator, *, ordered: bool
 ) -> npt.NDArray[np.int64]:
-    full, remainder = divmod(samples, size) if size else (0, 0)
-    parts = [np.arange(size, dtype=np.int64)] * full
+    if samples == 0:
+        return np.empty(0, dtype=np.int64)
+    full, remainder = divmod(samples, size)
+    parts = [np.arange(size, dtype=np.int64)] * full if full else []
     if remainder:
         subset = rng.choice(size, remainder, replace=False).astype(np.int64)
         parts.append(np.sort(subset) if ordered else subset)
-    return np.concatenate(parts) if parts else np.empty(0, dtype=np.int64)
+    return np.concatenate(parts)
 
 
 def _open_source(source: MixSource) -> DatasetReader[SceneRecord]:
     if isinstance(source.data, DatasetReader):
         return source.data
     return open_dataset(source.data, split=source.split)
-
-
-def _distributed_defaults() -> tuple[int, int]:
-    # Only consult torch.distributed if the caller already imported it.
-    distributed = sys.modules.get("torch.distributed")
-    if distributed is not None and distributed.is_available() and distributed.is_initialized():
-        return int(distributed.get_world_size()), int(distributed.get_rank())
-    return 1, 0

@@ -121,27 +121,34 @@ Built-in datasets also provide `dataset_id`; custom registered datasets may use
 ## Combine datasets
 
 [`MixedDataset`](../reference/api/io/index.md#prejectory.io.MixedDataset) puts several
-exports behind one index, and
-[`MixedSampler`](../reference/api/io/index.md#prejectory.io.MixedSampler) chooses
-which records each epoch visits. Each source can be weighted:
+exports behind one index. Call `mix.sampler()` to create a sampler that chooses
+which records each epoch visits. Pass weights or counts in dataset source order.
 
-- `repeat` visits every record that many times per epoch on average: `4` upsamples a
-  small dataset, and `0.25` visits a different quarter of a large one each epoch.
-- `samples` visits a fixed number of records per epoch, whatever the source's size.
+- `weights` divides the whole epoch in proportion to the weights. For example,
+  `weights=[3, 1]` gives a 75/25 split, up to rounding, regardless of the datasets' sizes.
+  A zero weight skips that source. Set `epoch_size` to control the total number of
+  samples, or omit it to use the combined size of the positively weighted sources.
+- `counts` sets the exact number of samples for each source. Use it on its own.
+  The sum of the counts determines the epoch size.
+- With both options omitted, the sampler visits each record once per epoch.
+
+When a source's count exceeds its size, the sampler takes enough full passes to
+cover most of the count, then draws a distinct random subset for the remainder.
+For example, 250 samples from a source of 100 records takes two full passes and
+50 distinct extra records.
 
 <!-- no-validate -->
 ```python
 from torch.utils.data import DataLoader
 
-from prejectory.io import MixedDataset, MixedSampler, MixSource
+from prejectory.io import MixedDataset, MixSource
 from prejectory.io.adapters import TorchForecastDataset
 
 mix = MixedDataset([
     MixSource("processed/argoverse2", split="train"),
-    MixSource("processed/eth", split="train", repeat=4),
-    MixSource("processed/highd", split="train", samples=20_000),
+    MixSource("processed/eth", split="train"),
 ])
-sampler = MixedSampler(mix, seed=0)
+sampler = mix.sampler(weights=[3, 1], epoch_size=20_000, seed=0)
 loader = DataLoader(
     TorchForecastDataset(mix), sampler=sampler, batch_size=32, num_workers=4,
     collate_fn=list,
@@ -153,11 +160,8 @@ for epoch in range(10):
         ...
 ```
 
-The sampler shuffles all sources together, seeded by `seed` and the epoch, so
-every run and every rank sees the same order. Under `torch.distributed`, each
-rank automatically takes its own share of the epoch; pass `num_replicas` and
-`rank` to set them explicitly. A source can also be any reader, such as a
-`PackedReader` for one split, instead of an export path.
+The sampler shuffles all sources together using `seed` and the epoch number.
+A source can also be a reader, such as a `PackedReader` for one split.
 
 Prediction bounds travel with each record, so datasets with different task
 definitions keep their own bounds when mixed.
@@ -190,7 +194,7 @@ common_task = HeteroForecastDataset(reader, bounds=PredictionBounds(20, 50))
 ## Choosing a reader setup
 
 - Use `open_dataset()` for ordinary local exports with manifest validation.
-- Use `MixedDataset` and `MixedSampler` to train on several datasets at once.
+- Use `MixedDataset` and its `sampler()` method to train on several datasets at once.
 - Use [`PackedReader`](../reference/api/io/readers.md#prejectory.io.readers.PackedReader) for fast
   random access to one split without a manifest.
 - Use [`PickleReader`](../reference/api/io/readers.md#prejectory.io.readers.PickleReader) for simple local

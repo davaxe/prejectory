@@ -7,8 +7,8 @@
   `output.packed.compression_level`. Compression uses `compression.zstd` on Python 3.14+ and the
   new `zstd` extra before that.
 - Add `MixedDataset`, `MixSource`, and `MixedSampler` for training on several exports at once,
-  with per-source `repeat` or `samples` weighting, seeded shuffling, and distributed rank
-  partitioning.
+  with relative `weights` and an optional `epoch_size`, or exact per-source `counts`.
+  `MixedSampler` supports seeded shuffling.
 - Remove the `mds` and `zarr` backends, `MDSReader`, `ZarrReader`, their output configuration
   (`output.mds`, `output.zarr`), and the `mds` and `zarr` extras. Use `packed` instead, and
   `MixedDataset` in place of combined Mosaic streams. Existing MDS and Zarr exports must be
