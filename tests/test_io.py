@@ -42,6 +42,15 @@ def test_encode_scene_record_uses_passed_ids(scene: Scene) -> None:
     np.testing.assert_array_equal(record.agent_ids, np.array([10, 20], dtype=np.int64))
 
 
+def test_scene_record_rejects_duplicate_integer_agent_ids(scene: Scene) -> None:
+    record = encode_scene_record(scene, dtype=np.float32)
+    extreme_id = np.iinfo(np.int64).min
+    distinct = replace(record, agent_ids=np.array([20, extreme_id], dtype=np.int64))
+    np.testing.assert_array_equal(distinct.agent_ids, np.array([20, extreme_id], dtype=np.int64))
+    with pytest.raises(ValueError, match="one unique identifier"):
+        _ = replace(record, agent_ids=np.array([extreme_id, extreme_id], dtype=np.int64))
+
+
 def test_pickle_writer_roundtrip(tmp_path: Path, scene: Scene) -> None:
     scene = replace(scene, dataset="demo")
     output_dir = tmp_path / "pickle"

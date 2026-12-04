@@ -293,7 +293,14 @@ def _validate_agent_arrays(
         if array.shape != expected:
             msg = f"`{name}` must have shape {expected!r}, got {array.shape!r}."
             raise ValueError(msg)
-    if np.unique(agent_ids).size != num_agents:
+    # Packed scenes usually contain few agents. Hash their integer IDs without
+    # allocating and sorting a NumPy result. Keep the NumPy path for large scenes
+    # and other array types.
+    if num_agents <= 128 and type(agent_ids) is np.ndarray and agent_ids.dtype == np.int64:
+        unique_agents = len(set(agent_ids.tolist()))
+    else:
+        unique_agents = np.unique(agent_ids).size
+    if unique_agents != num_agents:
         msg = "`agent_ids` must contain one unique identifier per tensor row."
         raise ValueError(msg)
 
