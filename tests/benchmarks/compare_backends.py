@@ -49,7 +49,7 @@ if TYPE_CHECKING:
     from prejectory.io.records import SceneRecord
     from prejectory.runtime.types import ExecutionPlan
 
-BACKENDS = ("packed", "pickle", "mds", "zarr")
+BACKENDS = ("packed", "packed-zstd1", "packed-zstd3", "pickle", "mds", "zarr")
 SEED = 7
 TOUCH_STRIDE = 256
 
@@ -60,10 +60,16 @@ class Result:
 
     def put(self, backend: str, metric: str, value: float) -> None:
         self.rows.setdefault(backend, {})[metric] = value
-        print(f"  {backend:<7} {metric:<34} {value:10.3f}", flush=True)
+        print(f"  {backend:<12} {metric:<34} {value:10.3f}", flush=True)
 
 
 # ---------------------------------------------------------------- utilities
+
+
+def zstd_level(backend: str) -> int | None:
+    """Return the zstd level of a ``packed-zstdN`` variant, or None."""
+    prefix = "packed-zstd"
+    return int(backend.removeprefix(prefix)) if backend.startswith(prefix) else None
 
 
 def touch(record: SceneRecord) -> int:
@@ -136,7 +142,7 @@ def open_readers(backend: str, roots: Sequence[Path]) -> list[Any]:
     readers: list[Any] = []
     for root in roots:
         for split in split_dirs(root):
-            if backend == "packed":
+            if backend.startswith("packed"):
                 from prejectory.io.readers.packed import PackedReader
 
                 readers.append(PackedReader(root, split.name))
@@ -289,10 +295,10 @@ def bench_loader(backend: str, roots: Sequence[Path], workers: int) -> float:
 
 def write_records(backend: str, root: Path, records: Sequence[SceneRecord]) -> None:
     split = root / "unsplit"
-    if backend == "packed":
+    if backend.startswith("packed"):
         from prejectory.io.backends.packed import _PackedPart
 
-        part = _PackedPart.create(split, "part-00000")
+        part = _PackedPart.create(split, "part-00000", compression_level=zstd_level(backend))
         for record in records:
             part.append(record)
         part.close()
@@ -380,7 +386,7 @@ class _CaptureProvider(WriterProvider):
 
 
 def resolve(dataset: str, backend: str, output_dir: Path, limit: int) -> ExecutionPlan:
-    from prejectory.config import DatasetConfigPatch, RuntimePatch
+    from prejectory.config import DatasetConfigPatch, OutputPatch, PackedOutputPatch, RuntimePatch
     from prejectory.runtime.api import resolve_request
     from prejectory.runtime.types import ExecutionRequest
 
@@ -389,8 +395,11 @@ def resolve(dataset: str, backend: str, output_dir: Path, limit: int) -> Executi
             dataset=dataset,
             input_dir=Path(os.environ["TRAJ_DATA"]) / dataset,
             output_dir=output_dir,
-            storage_backend=backend,
-            overrides=DatasetConfigPatch(runtime=RuntimePatch(jobs=1)),
+            storage_backend="packed" if backend.startswith("packed") else backend,
+            overrides=DatasetConfigPatch(
+                runtime=RuntimePatch(jobs=1),
+                output=OutputPatch(packed=PackedOutputPatch(compression_level=zstd_level(backend))),
+            ),
             limit=limit,
             seed=SEED,
             overwrite=True,

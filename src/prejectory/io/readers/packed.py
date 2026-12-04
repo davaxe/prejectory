@@ -23,8 +23,9 @@ class PackedReader(DatasetReader[SceneRecord]):
     """Read scene records from all packed part files in one split.
 
     Part files are memory-mapped on first access, separately in every process,
-    and arrays are returned as read-only views into the mapping. Copy an array
-    before modifying it; the Torch and PyG adapters copy by default.
+    and arrays are returned as read-only views into the mapping, or into the
+    decompressed scene for compressed exports. Copy an array before modifying
+    it; the Torch and PyG adapters copy by default.
 
     Parameters
     ----------
@@ -44,14 +45,16 @@ class PackedReader(DatasetReader[SceneRecord]):
             raise NotADirectoryError(msg)
 
         parts = sorted(self._path.glob(layout.PART_GLOB))
-        if parts:
-            _validate_format(self._path)
+        compression: layout.Compression = _validate_format(self._path) if parts else "none"
+        self._compressed: bool = compression == "zstd"
+        if self._compressed:
+            _ = layout.zstd_codec()  # Fail on open if zstd is unavailable.
         indexes: list[npt.NDArray[np.int64]] = []
         offsets: list[npt.NDArray[np.float64]] = []
         part_ids: list[npt.NDArray[np.int64]] = []
         self._part_paths: tuple[Path, ...] = tuple(parts)
         for part_id, part in enumerate(parts):
-            index, offset = _load_part_index(part)
+            index, offset = _load_part_index(part, compressed=self._compressed)
             indexes.append(index)
             offsets.append(offset)
             part_ids.append(np.full(len(index), part_id, dtype=np.int64))
@@ -84,7 +87,13 @@ class PackedReader(DatasetReader[SceneRecord]):
             raise IndexError(at)
 
         row = self._rows[at]
-        buffer = self._map(self._parts_of[at])
+        mapping = self._map(self._parts_of[at])
+        position = row[layout.OFFSET]
+        buffer: np.memmap[Any, np.dtype[np.uint8]] | bytes = mapping
+        if self._compressed:
+            _, decompress = layout.zstd_codec()
+            buffer = decompress(mapping[position : position + row[layout.STORED_BYTES]])
+            position = 0
         float_dtype = layout.FLOAT_DTYPES[row[layout.FLOAT_BYTES]]
         shapes = layout.array_shapes(
             row[layout.AGENTS],
@@ -94,7 +103,6 @@ class PackedReader(DatasetReader[SceneRecord]):
             row[layout.EDGES],
             float_dtype,
         )
-        position = row[layout.OFFSET]
         arrays: list[npt.NDArray[Any]] = []
         for dtype, shape in shapes:
             count = 1
@@ -153,7 +161,7 @@ class PackedReader(DatasetReader[SceneRecord]):
         return state
 
 
-def _validate_format(directory: Path) -> None:
+def _validate_format(directory: Path) -> layout.Compression:
     path = directory / layout.FORMAT_FILE
     if not path.exists():
         msg = f"Missing {layout.FORMAT_FILE} in packed split {directory}."
@@ -173,9 +181,16 @@ def _validate_format(directory: Path) -> None:
     ):
         msg = f"Packed layout description in {path} does not match this reader."
         raise ValueError(msg)
+    compression = payload.get("compression")
+    if compression not in {"none", "zstd"}:
+        msg = f"Unsupported packed compression {compression!r} in {path}."
+        raise ValueError(msg)
+    return cast("layout.Compression", compression)
 
 
-def _load_part_index(part: Path) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.float64]]:
+def _load_part_index(
+    part: Path, *, compressed: bool
+) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.float64]]:
     stem = part.name.removesuffix(".bin")
     index_path = part.with_name(f"{stem}{layout.INDEX_SUFFIX}")
     offset_path = part.with_name(f"{stem}{layout.OFFSET_SUFFIX}")
@@ -194,7 +209,11 @@ def _load_part_index(part: Path) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.
         msg = f"Invalid packed offsets in {offset_path}: {offsets.shape}."
         raise ValueError(msg)
     if len(index):
-        ends = index[:, layout.OFFSET] + layout.scene_nbytes(index)
+        stored = index[:, layout.STORED_BYTES]
+        if not compressed and not np.array_equal(stored, layout.scene_nbytes(index)):
+            msg = f"Packed index {index_path} sizes do not match its array shapes."
+            raise ValueError(msg)
+        ends = index[:, layout.OFFSET] + stored
         if int(ends.max()) > part.stat().st_size:
             msg = f"Packed part {part} is shorter than its index describes."
             raise ValueError(msg)

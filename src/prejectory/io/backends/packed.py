@@ -3,8 +3,9 @@
 Each worker appends whole scenes, one contiguous aligned block per scene, to
 its own ``part-NNNNN.bin`` file per split and keeps a small NumPy index of where
 each scene starts. Readers memory-map the part files and view arrays in place,
-so random access costs one index lookup and no decoding. No optional
-dependency is required.
+so random access costs one index lookup and no decoding. Optionally, each
+scene is compressed into its own zstd frame instead; reads then decompress one
+scene. Uncompressed output needs no optional dependency.
 
 The index files are rewritten on every flush, after the payload bytes they
 describe, so a flushed part is always readable without a dataset-wide
@@ -59,6 +60,9 @@ class PackedDatasetWriter(DatasetWriter):
         )
         self._trajectory_schema: TrajectorySchema = get_trajectory_schema(config.trajectory_schema)
         self._prediction_bounds: PredictionBounds | None = prediction_bounds
+        self._compression_level: int | None = config.packed.compression_level
+        if self._compression_level is not None:
+            _ = layout.zstd_codec()  # Fail before processing if zstd is unavailable.
         self._splits: tuple[DatasetSplit, ...] | None = (
             tuple(dict.fromkeys(splits)) if splits is not None else None
         )
@@ -85,7 +89,11 @@ class PackedDatasetWriter(DatasetWriter):
         )
         part = self._parts.get(split)
         if part is None:
-            part = _PackedPart.create(self._output_dir / split_directory_name(split), self._name)
+            part = _PackedPart.create(
+                self._output_dir / split_directory_name(split),
+                self._name,
+                compression_level=self._compression_level,
+            )
             self._parts[split] = part
         part.append(record)
 
@@ -108,17 +116,20 @@ class _PackedPart:
     directory: Path
     name: str
     file: BinaryIO
+    compression_level: int | None = None
     cursor: int = 0
     rows: list[tuple[int, ...]] = field(default_factory=list)
     offsets: list[tuple[float, float]] = field(default_factory=list)
     flushed_rows: int = -1
 
     @classmethod
-    def create(cls, directory: Path, name: str) -> _PackedPart:
+    def create(
+        cls, directory: Path, name: str, *, compression_level: int | None = None
+    ) -> _PackedPart:
         directory.mkdir(parents=True, exist_ok=True)
-        _write_format_file(directory)
+        _write_format_file(directory, compression_level)
         file = (directory / f"{name}.bin").open("wb", buffering=_WRITE_BUFFER_BYTES)
-        return cls(directory=directory, name=name, file=file)
+        return cls(directory=directory, name=name, file=file, compression_level=compression_level)
 
     def append(self, record: SceneRecord) -> None:
         agents, horizon, features = (int(n) for n in record.features.shape)
@@ -138,7 +149,7 @@ class _PackedPart:
             record.map_edge_types,
         )
 
-        start = self.cursor
+        chunks: list[memoryview | bytes] = []
         for array, (dtype, shape) in zip(arrays, shapes, strict=True):
             data = np.ascontiguousarray(array, dtype=dtype)
             if data.shape != shape:
@@ -146,14 +157,21 @@ class _PackedPart:
                 raise ValueError(msg)
             nbytes = data.nbytes
             if nbytes:
-                _ = self.file.write(memoryview(data).cast("B"))
+                chunks.append(memoryview(data).cast("B"))
             pad = layout.padded(nbytes) - nbytes
             if pad:
-                _ = self.file.write(_PADDING[:pad])
-            self.cursor += nbytes + pad
+                chunks.append(_PADDING[:pad])
+
+        if self.compression_level is not None:
+            compress, _ = layout.zstd_codec()
+            chunks = [compress(b"".join(chunks), self.compression_level)]
+        start = self.cursor
+        for chunk in chunks:
+            self.cursor += self.file.write(chunk)
 
         self.rows.append((
             start,
+            self.cursor - start,
             agents,
             horizon,
             features,
@@ -185,7 +203,7 @@ class _PackedPart:
         self.file.close()
 
 
-def _write_format_file(directory: Path) -> None:
+def _write_format_file(directory: Path, compression_level: int | None) -> None:
     path = directory / layout.FORMAT_FILE
     if path.exists():
         return
@@ -194,6 +212,8 @@ def _write_format_file(directory: Path) -> None:
         "format_version": layout.FORMAT_VERSION,
         "byteorder": "little",
         "alignment": layout.ALIGNMENT,
+        "compression": "none" if compression_level is None else "zstd",
+        "compression_level": compression_level,
         "index_columns": list(layout.INDEX_COLUMNS),
         "arrays": list(layout.ARRAY_ORDER),
     }

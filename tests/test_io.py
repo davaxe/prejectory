@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
     import torch
 
+    from prejectory.config.models import OutputConfig
     from prejectory.core.scene import Scene
     from prejectory.io.records import SceneRecord
 
@@ -131,7 +132,21 @@ def test_mds_parallel_writer_merges_worker_outputs(
     assert {reader[i].scene_number for i in range(len(reader))} == {0, 1}
 
 
-def test_packed_writer_roundtrip_across_worker_parts(tmp_path: Path, scene: Scene) -> None:
+def _packed_config(compression_level: int | None) -> OutputConfig:
+    config = output_config()
+    packed = config.packed.model_copy(update={"compression_level": compression_level})
+    return config.model_copy(update={"packed": packed})
+
+
+PACKED_COMPRESSION = pytest.mark.parametrize(
+    "compression_level", [None, 3], ids=["uncompressed", "zstd"]
+)
+
+
+@PACKED_COMPRESSION
+def test_packed_writer_roundtrip_across_worker_parts(
+    tmp_path: Path, scene: Scene, compression_level: int | None
+) -> None:
     from prejectory.io.backends.packed import PackedDatasetWriter
     from prejectory.io.readers import PackedReader
 
@@ -141,7 +156,7 @@ def test_packed_writer_roundtrip_across_worker_parts(tmp_path: Path, scene: Scen
         writer = PackedDatasetWriter(
             output_dir=tmp_path,
             identifier=worker_id,
-            config=output_config(),
+            config=_packed_config(compression_level),
             prediction_bounds=bounds,
         )
         writer.write(replace(scene, scene_number=scene_number))
@@ -157,13 +172,14 @@ def test_packed_writer_roundtrip_across_worker_parts(tmp_path: Path, scene: Scen
         _ = reader[2]
 
 
+@PACKED_COMPRESSION
 def test_packed_writer_roundtrips_float64_and_missing_metadata(
-    tmp_path: Path, scene: Scene
+    tmp_path: Path, scene: Scene, compression_level: int | None
 ) -> None:
     from prejectory.io.backends.packed import PackedDatasetWriter
     from prejectory.io.readers import PackedReader
 
-    config = output_config().model_copy(update={"precision": "float64"})
+    config = _packed_config(compression_level).model_copy(update={"precision": "float64"})
     writer = PackedDatasetWriter(tmp_path, identifier=0, config=config)
     writer.write(scene)
     writer.finish_local()
@@ -203,13 +219,16 @@ def test_packed_writer_preserves_empty_map_shapes(tmp_path: Path, scene: Scene) 
     assert record.map_edge_types.shape == (0,)
 
 
-def test_packed_reader_returns_read_only_views_and_pickles(tmp_path: Path, scene: Scene) -> None:
+@PACKED_COMPRESSION
+def test_packed_reader_returns_read_only_views_and_pickles(
+    tmp_path: Path, scene: Scene, compression_level: int | None
+) -> None:
     import pickle  # ruff: ignore[suspicious-pickle-import]
 
     from prejectory.io.backends.packed import PackedDatasetWriter
     from prejectory.io.readers import PackedReader
 
-    writer = PackedDatasetWriter(tmp_path, identifier=0, config=output_config())
+    writer = PackedDatasetWriter(tmp_path, identifier=0, config=_packed_config(compression_level))
     for number in range(3):
         writer.write(replace(scene, scene_number=number))
     writer.finish_local()
@@ -238,18 +257,96 @@ def test_packed_writer_rejects_unconfigured_split(tmp_path: Path, scene: Scene) 
         writer.write(replace(scene, split_assignment=DatasetSplit.VAL))
 
 
-def test_packed_reader_rejects_truncated_part(tmp_path: Path, scene: Scene) -> None:
+@PACKED_COMPRESSION
+def test_packed_reader_rejects_truncated_part(
+    tmp_path: Path, scene: Scene, compression_level: int | None
+) -> None:
+    from prejectory.io.backends.packed import PackedDatasetWriter
+    from prejectory.io.readers import PackedReader
+
+    writer = PackedDatasetWriter(tmp_path, identifier=0, config=_packed_config(compression_level))
+    writer.write(scene)
+    writer.finish_local()
+    part = tmp_path / "unsplit" / "part-00000.bin"
+    _ = part.write_bytes(part.read_bytes()[:-1])
+
+    with pytest.raises(ValueError, match="shorter than its index"):
+        _ = PackedReader(tmp_path)
+
+
+def test_packed_compression_shrinks_parts_and_is_recorded(tmp_path: Path, scene: Scene) -> None:
+    import json
+
+    from prejectory.io.backends.packed import PackedDatasetWriter
+    from prejectory.io.readers import PackedReader
+
+    sizes: dict[int | None, int] = {}
+    for level in (None, 3):
+        root = tmp_path / str(level)
+        writer = PackedDatasetWriter(root, identifier=0, config=_packed_config(level))
+        for number in range(4):
+            writer.write(replace(scene, scene_number=number))
+        writer.finish_local()
+        split = root / "unsplit"
+        sizes[level] = (split / "part-00000.bin").stat().st_size
+        described = json.loads((split / "format.json").read_text(encoding="utf-8"))
+        assert described["compression"] == ("none" if level is None else "zstd")
+        assert described["compression_level"] == level
+        assert [record.scene_number for record in PackedReader(root)] == [0, 1, 2, 3]
+    assert sizes[3] < sizes[None]
+
+
+def test_packed_reader_rejects_unknown_compression(tmp_path: Path, scene: Scene) -> None:
+    import json
+
     from prejectory.io.backends.packed import PackedDatasetWriter
     from prejectory.io.readers import PackedReader
 
     writer = PackedDatasetWriter(tmp_path, identifier=0, config=output_config())
     writer.write(scene)
     writer.finish_local()
-    part = tmp_path / "unsplit" / "part-00000.bin"
-    _ = part.write_bytes(part.read_bytes()[:-64])
+    path = tmp_path / "unsplit" / "format.json"
+    described = json.loads(path.read_text(encoding="utf-8"))
+    _ = path.write_text(json.dumps(described | {"compression": "lz4"}), encoding="utf-8")
 
-    with pytest.raises(ValueError, match="shorter than its index"):
+    with pytest.raises(ValueError, match="Unsupported packed compression"):
         _ = PackedReader(tmp_path)
+
+
+def test_packed_zstandard_fallback_reads_standard_library_frames(
+    tmp_path: Path, scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("zstandard")
+    import importlib
+
+    from prejectory.io.backends.packed import PackedDatasetWriter
+    from prejectory.io.encoding import packed as layout
+    from prejectory.io.readers import PackedReader
+
+    def write(root: Path) -> None:
+        writer = PackedDatasetWriter(root, identifier=0, config=_packed_config(3))
+        writer.write(scene)
+        writer.finish_local()
+
+    write(tmp_path / "native")
+    expected = PackedReader(tmp_path / "native")[0]
+
+    real_import = importlib.import_module
+
+    def without_stdlib_zstd(name: str, package: str | None = None) -> object:
+        if name == "compression.zstd":
+            raise ModuleNotFoundError(name)
+        return real_import(name, package)
+
+    layout.zstd_codec.cache_clear()
+    monkeypatch.setattr(importlib, "import_module", without_stdlib_zstd)
+    try:
+        assert_scene_record_equal(PackedReader(tmp_path / "native")[0], expected)
+        write(tmp_path / "fallback")
+    finally:
+        monkeypatch.undo()
+        layout.zstd_codec.cache_clear()
+    assert_scene_record_equal(PackedReader(tmp_path / "fallback")[0], expected)
 
 
 def test_zarr_writer_roundtrip_across_worker_shards(tmp_path: Path, scene: Scene) -> None:

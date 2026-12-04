@@ -8,6 +8,20 @@ Output settings control what is persisted after preprocessing. In practice, this
 | `precision` | `"float32"` or `"float64"` | Floating-point precision of persisted data. | `"float32"` |
 | `recenter_positions` | `bool` | Offset all agent positions by the scene mean before writing. The offset is stored in the output. | `true` |
 
+## `[output.packed]` section
+
+Packed output stores each scene as one contiguous block. Uncompressed scenes
+are read in place from a memory map; compressed scenes are each stored as
+their own zstd frame, so a random read still touches one scene.
+
+| Key | Type | Description | Default |
+|---|---|---|---|
+| `compression_level` | `int` | Zstandard level from 1 to 22 for each scene. Leave unset to store scenes uncompressed. | unset |
+
+!!! note "Compression on Python before 3.14"
+    Python 3.14 and later include zstd. On older versions, install the
+    `prejectory[zstd]` extra to write or read compressed packed output.
+
 ## `[output.mds]` section
 
 This nested block only matters when writing MDS output and is used to tune shard writing behavior.
@@ -44,6 +58,9 @@ to tune array chunks and compression.
 trajectory_schema = "positions_velocity_yaw"
 precision = "float64"
 recenter_positions = true
+
+[datasets.a43.output.packed]
+compression_level = 3
 
 [datasets.a43.output.mds]
 compression = "zstd:7"

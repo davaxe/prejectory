@@ -21,6 +21,7 @@ from prejectory.config import (
     DictPatch,
     MapPatch,
     OutputPatch,
+    PackedOutputPatch,
     PredictionTaskConfig,
     ProjectConfig,
     RuntimePatch,
@@ -238,15 +239,19 @@ def test_failed_replacement_preserves_previous_output(
     assert not list(first.output_dir.parent.glob(f".{first.output_dir.name}-*"))
 
 
-def test_parallel_packed_export_is_readable(run_request: ExecutionRequest) -> None:
-    result = run(
-        run_request.model_copy(
-            update={
-                "storage_backend": "packed",
-                "overrides": DatasetConfigPatch(runtime=RuntimePatch(jobs=2)),
-            }
-        )
+@pytest.mark.parametrize("compression_level", [None, 3], ids=["uncompressed", "zstd"])
+def test_parallel_packed_export_is_readable(
+    run_request: ExecutionRequest, compression_level: int | None
+) -> None:
+    overrides = DatasetConfigPatch(
+        runtime=RuntimePatch(jobs=2),
+        output=OutputPatch(packed=PackedOutputPatch(compression_level=compression_level)),
     )
+    result = run(
+        run_request.model_copy(update={"storage_backend": "packed", "overrides": overrides})
+    )
+    described = (result.output_dir / "unsplit" / "format.json").read_text(encoding="utf-8")
+    assert ('"zstd"' in described) is (compression_level is not None)
 
     dataset = open_dataset(result.output_dir)
     assert len(dataset) == result.written_scenes == 1

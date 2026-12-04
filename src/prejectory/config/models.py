@@ -216,6 +216,28 @@ class MDSOutputPatch(ConfigPatch[MDSOutputConfig]):
     full_config_type: type[MDSOutputConfig] = Field(default=MDSOutputConfig, init=False, repr=False)
 
 
+class PackedOutputConfig(ResolvedConfig):
+    """Backend-specific tuning for packed output."""
+
+    compression_level: int | None = Field(default=None, ge=1, le=22)
+    """Zstd level for compressing each scene, or `None` to store scenes uncompressed.
+
+    Compressed scenes take roughly a half to a third of the space, at the cost
+    of decompressing every read. Uncompressed scenes are read in place from a
+    memory map.
+    """
+
+
+class PackedOutputPatch(ConfigPatch[PackedOutputConfig]):
+    """Patch model for packed output settings."""
+
+    compression_level: int | None = Field(default=None, ge=1, le=22)
+    """Replacement zstd level for compressing each scene."""
+    full_config_type: type[PackedOutputConfig] = Field(
+        default=PackedOutputConfig, init=False, repr=False
+    )
+
+
 class ZarrOutputConfig(ResolvedConfig):
     """Backend-specific chunking and compression for Zarr output."""
 
@@ -250,6 +272,8 @@ class OutputConfig(ResolvedConfig):
     """Whether scene positions are translated into a local origin before writing."""
     mds: MDSOutputConfig = Field(default_factory=MDSOutputConfig)
     """Backend-specific tuning for Mosaic Streaming outputs."""
+    packed: PackedOutputConfig = Field(default_factory=PackedOutputConfig)
+    """Backend-specific tuning for packed outputs."""
     zarr: ZarrOutputConfig = Field(default_factory=ZarrOutputConfig)
     """Backend-specific tuning for Zarr outputs."""
 
@@ -265,6 +289,8 @@ class OutputPatch(ConfigPatch[OutputConfig]):
     """Replacement policy for recentering scene positions before writing."""
     mds: MDSOutputPatch | None = None
     """Backend-specific patch overrides for Mosaic Streaming outputs."""
+    packed: PackedOutputPatch | None = None
+    """Backend-specific patch overrides for packed outputs."""
     zarr: ZarrOutputPatch | None = None
     """Backend-specific patch overrides for Zarr outputs."""
     full_config_type: type[OutputConfig] = Field(default=OutputConfig, init=False, repr=False)
