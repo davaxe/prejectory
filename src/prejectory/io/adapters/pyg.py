@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from copy import copy as shallow_copy
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, cast, override
 
 from prejectory.core.optional import raise_missing_optional_dependency
 from prejectory.io.adapters.torch import IterableTorchForecastDataset, IterableTorchSceneDataset
@@ -34,7 +34,6 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
     import torch
-    from torch_geometric.data.dataset import BaseData
 
     from prejectory.io.records import PredictionBounds
 
@@ -172,8 +171,7 @@ def collate_hetero_with_time_padding(records: Sequence[HeteroData]) -> Batch:
 
     max_horizon_frames = max(int(record["agent"].features.size(1)) for record in records)
     fields = (("features", max_horizon_frames, False), ("valid_mask", max_horizon_frames, False))
-    padded_records: list[BaseData] = [_pad_agent_time_axes(record, fields) for record in records]
-    return Batch.from_data_list(padded_records)
+    return Batch.from_data_list([_pad_agent_time_axes(record, fields) for record in records])
 
 
 def collate_forecast_hetero_with_time_padding(records: Sequence[HeteroData]) -> Batch:
@@ -189,20 +187,16 @@ def collate_forecast_hetero_with_time_padding(records: Sequence[HeteroData]) -> 
         ("future_features", max_future, False),
         ("future_mask", max_future, False),
     )
-    padded_records: list[BaseData] = [_pad_agent_time_axes(record, fields) for record in records]
-    return Batch.from_data_list(padded_records)
+    return Batch.from_data_list([_pad_agent_time_axes(record, fields) for record in records])
 
 
 def _convert_full_to_hetero(record: TorchSceneRecord) -> HeteroData:
-    return _hetero_with_common_data(
-        record, record.features.size(0), features=record.features, valid_mask=record.valid_mask
-    )
+    return _hetero_with_common_data(record, features=record.features, valid_mask=record.valid_mask)
 
 
 def _convert_forecast_to_hetero(record: TorchForecastRecord) -> HeteroData:
     return _hetero_with_common_data(
         record,
-        record.history_features.size(0),
         history_features=record.history_features,
         history_mask=record.history_mask,
         future_features=record.future_features,
@@ -212,10 +206,9 @@ def _convert_forecast_to_hetero(record: TorchForecastRecord) -> HeteroData:
 
 def _hetero_with_common_data(
     record: TorchSceneRecord | TorchForecastRecord,
-    num_agents: int,
     **trajectories: torch.Tensor,
 ) -> HeteroData:
-    return HeteroData.from_dict({
+    stores = {
         "_global_store": {
             "scene_number": int(record.scene_number),
             "dataset_id": -1 if record.dataset_id is None else int(record.dataset_id),
@@ -230,7 +223,7 @@ def _hetero_with_common_data(
             "agent_id": record.agent_ids,
             "agent_type": record.agent_types,
             "screened_agent_mask": record.screened_agent_mask,
-            "num_nodes": num_agents,
+            "num_nodes": record.agent_ids.size(0),
             **trajectories,
         },
         "map": {
@@ -238,11 +231,13 @@ def _hetero_with_common_data(
             "node_type": record.map_node_types,
             "num_nodes": record.map_node_positions.size(0),
         },
-        ("map", "connects", "map"): {  # pyright: ignore[reportArgumentType]
+        ("map", "connects", "map"): {
             "edge_index": record.map_edge_indices.long(),
             "edge_type": record.map_edge_types,
         },
-    })
+    }
+    # PyG accepts tuple edge keys here despite annotating the mapping with str keys.
+    return HeteroData.from_dict(cast("dict[str, object]", stores))
 
 
 def _pad_agent_time_axes(record: HeteroData, fields: Sequence[tuple[str, int, bool]]) -> HeteroData:

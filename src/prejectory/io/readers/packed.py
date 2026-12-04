@@ -84,7 +84,7 @@ class PackedReader(DatasetReader[SceneRecord]):
         buffer: np.memmap[Any, np.dtype[np.uint8]] | bytes = mapping
         if self._compressed:
             _, decompress = layout.zstd_codec()
-            buffer = decompress(mapping[position : position + row[layout.STORED_BYTES]])
+            buffer = decompress(memoryview(mapping)[position : position + row[layout.STORED_BYTES]])
             position = 0
         float_dtype = layout.FLOAT_DTYPES[row[layout.FLOAT_BYTES]]
         shapes = layout.array_shapes(

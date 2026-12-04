@@ -218,27 +218,18 @@ def main(argv: Sequence[str] | None = None) -> None:
         "warm_epochs": args.epochs,
         "cases": rows,
     }
+    child = [
+        sys.executable,
+        "-m",
+        "tests.benchmarks.loading",
+        f"--work={args.work}",
+        f"--samples={args.samples}",
+        f"--batch-size={args.batch_size}",
+        f"--epochs={args.epochs}",
+    ]
     for name, mode, workers in product(args.adapters, ("single", "mixed"), args.workers):
         result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
-            [
-                sys.executable,
-                "-m",
-                "tests.benchmarks.loading",
-                "--work",
-                str(args.work),
-                "--samples",
-                str(args.samples),
-                "--batch-size",
-                str(args.batch_size),
-                "--epochs",
-                str(args.epochs),
-                "--adapter",
-                name,
-                "--mode",
-                mode,
-                "--worker-count",
-                str(workers),
-            ],
+            [*child, f"--adapter={name}", f"--mode={mode}", f"--worker-count={workers}"],
             check=True,
             stdout=subprocess.PIPE,
             text=True,

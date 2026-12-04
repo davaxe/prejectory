@@ -28,7 +28,6 @@ from prejectory.core.optional import raise_missing_optional_dependency
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from _typeshed import ReadableBuffer
 
 FORMAT_ID: Final = "prejectory.scene.packed"
 FORMAT_VERSION: Final = 1
@@ -127,9 +126,7 @@ def scene_nbytes(index: np.ndarray) -> np.ndarray:
 
 
 @cache
-def zstd_codec() -> tuple[
-    Callable[[ReadableBuffer, int], bytes], Callable[[ReadableBuffer], bytes]
-]:
+def zstd_codec() -> tuple[Callable[[bytes, int], bytes], Callable[[memoryview], bytes]]:
     """Return ``(compress, decompress)`` from the standard library or ``zstandard``.
 
     Python 3.14 ships zstd as ``compression.zstd``; older versions need the
@@ -144,7 +141,7 @@ def zstd_codec() -> tuple[
         compress_frame = module.compress
         decompress_frame = module.decompress
 
-        def compress(data: ReadableBuffer, level: int) -> bytes:
+        def compress(data: bytes, level: int) -> bytes:
             return compress_frame(data, level=level)
 
         return compress, decompress_frame
@@ -156,7 +153,7 @@ def zstd_codec() -> tuple[
         )
     decompressor = zstandard.ZstdDecompressor()
 
-    def compress_with_zstandard(data: ReadableBuffer, level: int) -> bytes:
+    def compress_with_zstandard(data: bytes, level: int) -> bytes:
         return zstandard.ZstdCompressor(level=level).compress(data)
 
     return compress_with_zstandard, decompressor.decompress

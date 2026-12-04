@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pickle  # ruff: ignore[suspicious-pickle-import]
 from collections import Counter
-from typing import TYPE_CHECKING, cast, override
+from typing import TYPE_CHECKING, TypedDict, cast, override
 
 import numpy as np
 import pytest
@@ -17,6 +17,12 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from prejectory.datasets import DatasetDescriptor
+
+
+class _SamplingOptions(TypedDict, total=False):
+    weights: list[float]
+    counts: list[int]
+    epoch_size: int
 
 
 class _Tagged(DatasetReader[SceneRecord]):
@@ -159,10 +165,10 @@ def test_sampler_and_dataset_pickle_for_workers() -> None:
         ({"weights": [0], "epoch_size": 1}, "at least one positive weight"),
     ],
 )
-def test_sampler_rejects_invalid_options(kwargs: dict[str, object], message: str) -> None:
+def test_sampler_rejects_invalid_options(kwargs: _SamplingOptions, message: str) -> None:
     dataset = MixedDataset([_Tagged("a", 3)])
     with pytest.raises(ValueError, match=message):
-        _ = MixedSampler(dataset, **kwargs)  # pyright: ignore[reportArgumentType]
+        _ = MixedSampler(dataset, **kwargs)
 
 
 def test_split_requires_an_export_path() -> None:
