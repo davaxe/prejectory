@@ -16,6 +16,7 @@ from prejectory.io.base import DatasetReader, IterableDatasetReader
 from prejectory.io.records import SceneRecord
 
 try:
+    from torch.nn.functional import pad
     from torch.utils.data import Dataset, IterableDataset
     from torch_geometric.data import Batch, HeteroData
     from torch_geometric.data import Dataset as PyGDataset
@@ -170,9 +171,8 @@ def collate_hetero_with_time_padding(records: Sequence[HeteroData]) -> Batch:
         raise ValueError(msg)
 
     max_horizon_frames = max(int(record["agent"].features.size(1)) for record in records)
-    padded_records: list[BaseData] = [
-        _pad_full_hetero_time_axes(record, horizon_frames=max_horizon_frames) for record in records
-    ]
+    fields = (("features", max_horizon_frames, False), ("valid_mask", max_horizon_frames, False))
+    padded_records: list[BaseData] = [_pad_agent_time_axes(record, fields) for record in records]
     return Batch.from_data_list(padded_records)
 
 
@@ -183,127 +183,80 @@ def collate_forecast_hetero_with_time_padding(records: Sequence[HeteroData]) -> 
         raise ValueError(msg)
     max_history = max(int(record["agent"].history_features.size(1)) for record in records)
     max_future = max(int(record["agent"].future_features.size(1)) for record in records)
-    padded_records: list[BaseData] = [
-        _pad_forecast_hetero_time_axes(record, history_frames=max_history, future_frames=max_future)
-        for record in records
-    ]
+    fields = (
+        ("history_features", max_history, True),
+        ("history_mask", max_history, True),
+        ("future_features", max_future, False),
+        ("future_mask", max_future, False),
+    )
+    padded_records: list[BaseData] = [_pad_agent_time_axes(record, fields) for record in records]
     return Batch.from_data_list(padded_records)
 
 
 def _convert_full_to_hetero(record: TorchSceneRecord) -> HeteroData:
-    data = _hetero_with_common_data(record, num_agents=record.features.size(0))
-    data["agent"].features = record.features
-    data["agent"].valid_mask = record.valid_mask
-    return data
+    return _hetero_with_common_data(
+        record, record.features.size(0), features=record.features, valid_mask=record.valid_mask
+    )
 
 
 def _convert_forecast_to_hetero(record: TorchForecastRecord) -> HeteroData:
-    data = _hetero_with_common_data(record, num_agents=record.history_features.size(0))
-    data["agent"].history_features = record.history_features
-    data["agent"].history_mask = record.history_mask
-    data["agent"].future_features = record.future_features
-    data["agent"].future_mask = record.future_mask
-    return data
+    return _hetero_with_common_data(
+        record,
+        record.history_features.size(0),
+        history_features=record.history_features,
+        history_mask=record.history_mask,
+        future_features=record.future_features,
+        future_mask=record.future_mask,
+    )
 
 
 def _hetero_with_common_data(
     record: TorchSceneRecord | TorchForecastRecord,
-    *,
     num_agents: int,
+    **trajectories: torch.Tensor,
 ) -> HeteroData:
-    data = HeteroData()
-    data["agent"].agent_id = record.agent_ids
-    data["agent"].agent_type = record.agent_types
-    data["agent"].screened_agent_mask = record.screened_agent_mask
-    data["agent"].num_nodes = num_agents
-    data["map"].x = record.map_node_positions
-    data["map"].node_type = record.map_node_types
-    data["map"].num_nodes = record.map_node_positions.size(0)
-    data["map", "connects", "map"].edge_index = record.map_edge_indices.long()
-    data["map", "connects", "map"].edge_type = record.map_edge_types
-    data.scene_number = int(record.scene_number)
-    data.dataset_id = -1 if record.dataset_id is None else int(record.dataset_id)
-    data.position_offset = record.position_offset
-    data.prediction_origin = record.prediction_origin
-    data.prediction_end = record.prediction_end
-    # PyG removes attributes assigned None. Keep identical keys across scenes
-    # so datasets with and without ego metadata can share a batch. The mask
-    # distinguishes missing metadata even if -1 is a valid source agent ID.
-    data.ego_agent_id = -1 if record.ego_agent_id is None else record.ego_agent_id
-    data.has_ego_agent_id = record.ego_agent_id is not None
-    return data
+    return HeteroData.from_dict({
+        "_global_store": {
+            "scene_number": int(record.scene_number),
+            "dataset_id": -1 if record.dataset_id is None else int(record.dataset_id),
+            "position_offset": record.position_offset,
+            "prediction_origin": record.prediction_origin,
+            "prediction_end": record.prediction_end,
+            # Keep ego metadata keys consistent across sources for PyG batching.
+            "ego_agent_id": -1 if record.ego_agent_id is None else record.ego_agent_id,
+            "has_ego_agent_id": record.ego_agent_id is not None,
+        },
+        "agent": {
+            "agent_id": record.agent_ids,
+            "agent_type": record.agent_types,
+            "screened_agent_mask": record.screened_agent_mask,
+            "num_nodes": num_agents,
+            **trajectories,
+        },
+        "map": {
+            "x": record.map_node_positions,
+            "node_type": record.map_node_types,
+            "num_nodes": record.map_node_positions.size(0),
+        },
+        ("map", "connects", "map"): {  # pyright: ignore[reportArgumentType]
+            "edge_index": record.map_edge_indices.long(),
+            "edge_type": record.map_edge_types,
+        },
+    })
 
 
-def _pad_full_hetero_time_axes(record: HeteroData, *, horizon_frames: int) -> HeteroData:
-    # Copy attribute stores before replacing padded fields. PyG concatenates
-    # tensors into independent batch storage in Batch.from_data_list().
+def _pad_agent_time_axes(record: HeteroData, fields: Sequence[tuple[str, int, bool]]) -> HeteroData:
+    agent = record["agent"]
+    updates: dict[str, torch.Tensor] = {}
+    for key, target, left in fields:
+        tensor: torch.Tensor = agent[key]
+        missing = target - tensor.size(1)
+        if missing > 0:
+            # torch.pad describes axes from the last dimension toward the first.
+            trailing = (0, 0) * (tensor.ndim - 2)
+            updates[key] = pad(tensor, trailing + ((missing, 0) if left else (0, missing)))
+    if not updates:
+        return record
     padded = shallow_copy(record)
-    padded["agent"].features = _pad_along_dim(
-        record["agent"].features,
-        target=horizon_frames,
-        dim=1,
-    )
-    padded["agent"].valid_mask = _pad_along_dim(
-        record["agent"].valid_mask,
-        target=horizon_frames,
-        dim=1,
-    )
-    return padded
-
-
-def _pad_forecast_hetero_time_axes(
-    record: HeteroData,
-    *,
-    history_frames: int,
-    future_frames: int,
-) -> HeteroData:
-    padded = shallow_copy(record)
-    padded["agent"].history_features = _pad_left_along_dim(
-        record["agent"].history_features,
-        target=history_frames,
-        dim=1,
-    )
-    padded["agent"].history_mask = _pad_left_along_dim(
-        record["agent"].history_mask,
-        target=history_frames,
-        dim=1,
-    )
-    padded["agent"].future_features = _pad_along_dim(
-        record["agent"].future_features,
-        target=future_frames,
-        dim=1,
-    )
-    padded["agent"].future_mask = _pad_along_dim(
-        record["agent"].future_mask,
-        target=future_frames,
-        dim=1,
-    )
-    return padded
-
-
-def _pad_along_dim(tensor: torch.Tensor, *, target: int, dim: int) -> torch.Tensor:
-    current = int(tensor.size(dim))
-    if current >= target:
-        return tensor
-
-    shape = list(tensor.shape)
-    shape[dim] = target
-    padded = tensor.new_zeros(shape)
-
-    slices = [slice(None)] * tensor.ndim
-    slices[dim] = slice(0, current)
-    padded[tuple(slices)] = tensor
-    return padded
-
-
-def _pad_left_along_dim(tensor: torch.Tensor, *, target: int, dim: int) -> torch.Tensor:
-    current = int(tensor.size(dim))
-    if current >= target:
-        return tensor
-    shape = list(tensor.shape)
-    shape[dim] = target
-    padded = tensor.new_zeros(shape)
-    slices = [slice(None)] * tensor.ndim
-    slices[dim] = slice(target - current, target)
-    padded[tuple(slices)] = tensor
+    padded["agent"].update(updates)
     return padded
