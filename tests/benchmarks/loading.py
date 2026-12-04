@@ -132,6 +132,10 @@ def run_case(args: argparse.Namespace) -> dict[str, object]:
         reader = readers[0]
         sampler = RandomSampler(reader, num_samples=args.samples, generator=rng)
     dataset, collate = adapter(args.adapter, reader)
+    if args.coalesced:
+        from tests.benchmarks.record_transport import coalesce_records
+
+        collate = coalesce_records
     loader = DataLoader(
         dataset,
         batch_size=args.batch_size,
@@ -173,6 +177,7 @@ def run_case(args: argparse.Namespace) -> dict[str, object]:
         "adapter": args.adapter,
         "mode": args.mode,
         "workers": args.worker_count,
+        "coalesced": args.coalesced,
         "setup_ms": setup_ms,
         "startup_ms": results[0]["first_ms"],
         "idle_rss_mib": idle_rss,
@@ -197,10 +202,21 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--epochs", type=int, default=3, help="Warm epochs per case")
     parser.add_argument("--workers", type=int, nargs="+", default=[0, 2])
     parser.add_argument("--adapters", nargs="+", choices=ADAPTERS, default=ADAPTERS)
+    parser.add_argument(
+        "--coalesced", action="store_true", help="Coalesce full Torch records in worker IPC"
+    )
     parser.add_argument("--adapter", choices=ADAPTERS, help=argparse.SUPPRESS)
     parser.add_argument("--mode", choices=("single", "mixed"), help=argparse.SUPPRESS)
     parser.add_argument("--worker-count", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.adapter and (args.mode is None or args.worker_count is None):
+        parser.error("A single case requires --mode and --worker-count.")
+    adapters = (args.adapter,) if args.adapter else args.adapters
+    worker_counts = (args.worker_count,) if args.adapter else args.workers
+    if args.coalesced and (
+        any(not name.startswith("torch") for name in adapters) or min(worker_counts) < 1
+    ):
+        parser.error("Use --coalesced with Torch adapters and at least one worker.")
     if args.adapter:
         print(json.dumps(run_case(args)))
         return
@@ -227,6 +243,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         f"--batch-size={args.batch_size}",
         f"--epochs={args.epochs}",
     ]
+    if args.coalesced:
+        child.append("--coalesced")
     for name, mode, workers in product(args.adapters, ("single", "mixed"), args.workers):
         result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
             [*child, f"--adapter={name}", f"--mode={mode}", f"--worker-count={workers}"],

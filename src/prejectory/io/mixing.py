@@ -15,7 +15,7 @@ mix = MixedDataset([
     MixSource("processed/eth", split="train"),
 ])
 sampler = mix.sampler(weights=[3, 1], epoch_size=20_000, seed=0)
-loader = DataLoader(TorchSceneDataset(mix), sampler=sampler, batch_size=32, num_workers=4)
+loader = DataLoader(TorchSceneDataset(mix), sampler=sampler, batch_size=32, collate_fn=list)
 for epoch in range(epochs):
     sampler.set_epoch(epoch)
     for batch in loader: ...

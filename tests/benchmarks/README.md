@@ -54,6 +54,46 @@ batch wait, scenes per second, and sampled peak RSS across the loader process
 and its workers. Summed RSS can count shared pages more than once. The harness
 uses `psutil` for RSS and leaves the operating system's file cache in place.
 
+To compare ordinary Torch record transfer with the experimental transport
+that groups complete records into one buffer per dtype, run the same command
+twice with `--adapters torch-scene torch-forecast --workers 2` and add
+`--coalesced` to the second run.
+
+## Single-GPU training benchmark
+
+`tests.benchmarks.training` runs forward, masked trajectory loss, backward, and
+AdamW on packed scenes sampled from three sources. The same seeded batches feed
+each pipeline. The default 192-wide model encodes trajectories with temporal
+convolutions and uses pooled agent and map context to predict future positions.
+
+Use a CUDA-enabled Python environment with this project, the `pyg` extra,
+`pytest`, and `psutil` installed. The measured Windows environment used the
+CUDA 12.8 build of PyTorch 2.11.0 from the
+[PyTorch installation instructions](https://pytorch.org/get-started/previous-versions/).
+
+```sh
+python -m tests.benchmarks.training --work .benchmarks/training-corpus --pipeline torch-list
+python -m tests.benchmarks.training --work .benchmarks/training-corpus --pipeline torch-batch --workers 1 --pin-memory
+python -m tests.benchmarks.training --work .benchmarks/training-corpus --pipeline pyg --workers 2
+python -m tests.benchmarks.training --work .benchmarks/training-corpus --pipeline resident
+```
+
+`torch-list` passes full records through the loader and assembles model inputs
+in the training process. `torch-batch` assembles the same inputs during
+collation. `pyg` uses the project's forecast collator, then selects the same
+model inputs. `resident` copies the sampled batches to the GPU before timing
+to measure the same model with inputs already on the device.
+
+One warm-up epoch precedes three measured epochs. Each epoch uses 2,048
+scenes and batches of 32. The script prints JSON with end-to-end throughput,
+host-side batch wait and preparation, CUDA stream timings, and peak allocated
+CUDA memory. Use `--output` to save a copy or `--width 384` for the wider model.
+See the [RTX 4080 SUPER measurements](training-results.md).
+
+Use `--pipeline torch-list --workers 1` with and without `--coalesced` to
+compare full-record worker transfer while keeping model inputs and the
+training loop identical.
+
 ## Backend comparison at scale
 
 `compare_backends.py` writes the same scenes with every backend and compares

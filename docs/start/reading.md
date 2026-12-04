@@ -150,7 +150,7 @@ mix = MixedDataset([
 ])
 sampler = mix.sampler(weights=[3, 1], epoch_size=20_000, seed=0)
 loader = DataLoader(
-    TorchForecastDataset(mix), sampler=sampler, batch_size=32, num_workers=4,
+    TorchForecastDataset(mix), sampler=sampler, batch_size=32,
     collate_fn=list,
 )
 
