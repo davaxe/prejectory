@@ -189,33 +189,6 @@ class RuntimePatch(ConfigPatch[RuntimeConfig]):
         return ConfigPatch[RuntimeConfig].merge_into(partial, target)
 
 
-class MDSOutputConfig(ResolvedConfig):
-    """Backend-specific tuning for Mosaic Streaming output."""
-
-    compression: str | None = None
-    """Compression algorithm to use for each Mosaic shard, if any."""
-    hashes: tuple[str, ...] | None = None
-    """Hash algorithms recorded for each shard, if hashing is enabled."""
-    size_limit: str | int = 67_108_864
-    """Maximum shard size accepted by the writer before starting a new shard."""
-    exist_ok: bool = False
-    """Whether an existing output location may be reused instead of raising an error."""
-
-
-class MDSOutputPatch(ConfigPatch[MDSOutputConfig]):
-    """Patch model for overriding Mosaic Streaming writer settings."""
-
-    compression: str | None = None
-    """Replacement compression algorithm for Mosaic shards."""
-    hashes: tuple[str, ...] | None = None
-    """Replacement hash algorithms recorded for Mosaic shards."""
-    size_limit: str | int | None = None
-    """Replacement maximum shard size for the Mosaic writer."""
-    exist_ok: bool | None = None
-    """Replacement policy for whether existing output locations are allowed."""
-    full_config_type: type[MDSOutputConfig] = Field(default=MDSOutputConfig, init=False, repr=False)
-
-
 class PackedOutputConfig(ResolvedConfig):
     """Backend-specific tuning for packed output."""
 
@@ -238,29 +211,6 @@ class PackedOutputPatch(ConfigPatch[PackedOutputConfig]):
     )
 
 
-class ZarrOutputConfig(ResolvedConfig):
-    """Backend-specific chunking and compression for Zarr output."""
-
-    scene_chunk: int = Field(default=256, gt=0)
-    agent_chunk: int = Field(default=4096, gt=0)
-    map_node_chunk: int = Field(default=16384, gt=0)
-    map_edge_chunk: int = Field(default=16384, gt=0)
-    compression_level: int | None = Field(default=3, ge=0, le=22)
-
-
-class ZarrOutputPatch(ConfigPatch[ZarrOutputConfig]):
-    """Patch model for Zarr chunking and compression settings."""
-
-    scene_chunk: int | None = Field(default=None, gt=0)
-    agent_chunk: int | None = Field(default=None, gt=0)
-    map_node_chunk: int | None = Field(default=None, gt=0)
-    map_edge_chunk: int | None = Field(default=None, gt=0)
-    compression_level: int | None = Field(default=None, ge=0, le=22)
-    full_config_type: type[ZarrOutputConfig] = Field(
-        default=ZarrOutputConfig, init=False, repr=False
-    )
-
-
 class OutputConfig(ResolvedConfig):
     """Resolved output configuration shared by storage backends."""
 
@@ -270,12 +220,8 @@ class OutputConfig(ResolvedConfig):
     """Floating-point precision used for serialized numeric arrays."""
     recenter_positions: bool = True
     """Whether scene positions are translated into a local origin before writing."""
-    mds: MDSOutputConfig = Field(default_factory=MDSOutputConfig)
-    """Backend-specific tuning for Mosaic Streaming outputs."""
     packed: PackedOutputConfig = Field(default_factory=PackedOutputConfig)
     """Backend-specific tuning for packed outputs."""
-    zarr: ZarrOutputConfig = Field(default_factory=ZarrOutputConfig)
-    """Backend-specific tuning for Zarr outputs."""
 
 
 class OutputPatch(ConfigPatch[OutputConfig]):
@@ -287,12 +233,8 @@ class OutputPatch(ConfigPatch[OutputConfig]):
     """Replacement floating-point precision for serialized numeric arrays."""
     recenter_positions: bool | None = None
     """Replacement policy for recentering scene positions before writing."""
-    mds: MDSOutputPatch | None = None
-    """Backend-specific patch overrides for Mosaic Streaming outputs."""
     packed: PackedOutputPatch | None = None
     """Backend-specific patch overrides for packed outputs."""
-    zarr: ZarrOutputPatch | None = None
-    """Backend-specific patch overrides for Zarr outputs."""
     full_config_type: type[OutputConfig] = Field(default=OutputConfig, init=False, repr=False)
 
 

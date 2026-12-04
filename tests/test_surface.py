@@ -86,7 +86,8 @@ def test_reader_and_adapter_exports_declared() -> None:
     assert DatasetWriter is not None
     assert io_readers.DatasetReader is not None
     assert "DatasetReader" in io_readers.__all__
-    assert "MDSReaderInitArgs" in io_readers.__all__
+    assert "PackedReader" in io_readers.__all__
+    assert not {"MDSReader", "ZarrReader"} & set(io_readers.__all__)
     assert "IterableTorchSceneDataset" in io_adapters.__all__
     assert "IterableTorchForecastDataset" in io_adapters.__all__
     assert "TorchForecastDataset" in io_adapters.__all__

@@ -1,10 +1,11 @@
 # Read benchmarks
 
-Benchmarks Packed, Pickle, MDS, and Zarr reads, Torch/PyG DataLoaders, and combined MDS
-streams using 128 synthetic scenes. No external datasets are needed.
+Benchmarks packed (uncompressed and zstd) and pickle reads, Torch/PyG DataLoaders, and
+datasets combined with `MixedDataset` and `MixedSampler`, using 128 synthetic scenes. No
+external datasets are needed.
 
 ```sh
-uv sync --group test --extra mds --extra zarr --extra torch --extra pyg
+uv sync --group test --extra torch --extra pyg
 uv run --no-sync pytest tests/benchmarks --benchmark-only \
   --benchmark-save baseline --benchmark-histogram=.benchmarks/baseline
 ```
@@ -35,9 +36,9 @@ correctness without timing.
 ## Backend comparison at scale
 
 `compare_backends.py` writes the same scenes with every backend and compares
-write time, disk size, and reads over several datasets mixed together: open
-time, sequential and shuffled reads with a warm and a cold page cache, MDS's
-shuffled stream iteration, and a shuffled Torch DataLoader with workers. It
+write time, disk size, and reads over several datasets combined with
+`MixedDataset`: open time, sequential and shuffled reads with a warm and a cold
+page cache, and a `MixedSampler`-ordered Torch DataLoader with workers. It
 runs outside pytest because a single pass takes minutes.
 
 ```sh

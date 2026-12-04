@@ -300,7 +300,7 @@ class ExecutionRequest(BaseModel):
     output_dir: Path
     """Directory where processed output should be written."""
     storage_backend: StorageBackend | str = StorageBackend.PICKLE
-    """Output storage backend. Built-in values are `pickle` and `mds`."""
+    """Output storage backend: `packed`, `pickle`, or `null`."""
     config: ProjectConfig | Path | str | None = None
     """Project configuration or TOML path, layered on dataset defaults."""
     overrides: DatasetConfigPatch = Field(default_factory=DatasetConfigPatch)

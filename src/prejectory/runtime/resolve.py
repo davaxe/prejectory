@@ -30,6 +30,7 @@ from prejectory.runtime.types import (
 )
 
 if TYPE_CHECKING:
+    from prejectory.config.models import OutputConfig
     from prejectory.datasets.registry import DatasetDescriptor
     from prejectory.runtime.types import ExecutionRequest
 
@@ -47,11 +48,11 @@ def build_execution_plan(
     _validate_output_path(request)
     include_map = request.include_map
     storage_backend = _resolve_storage_backend(request.storage_backend)
-    validate_backend_dependencies(storage_backend)
     resolved_config, selected_task = _resolve_dataset_config(
         descriptor=descriptor,
         request=request,
     )
+    validate_backend_dependencies(storage_backend, resolved_config.output)
     _validate_read_support(descriptor, resolved_config.read)
     _validate_assignment_support(descriptor, resolved_config.assign)
     _validate_feature_support(descriptor, resolved_config)
@@ -255,13 +256,9 @@ def _resolve_dataset_config(
     return config, selected_task
 
 
-def validate_backend_dependencies(backend: StorageBackend) -> None:
+def validate_backend_dependencies(backend: StorageBackend, output: OutputConfig) -> None:
     """Check optional backend dependencies before writing anything."""
-    if backend == StorageBackend.MDS:
-        from prejectory.io.backends.mds import MDSDatasetWriter  # ruff: ignore[import-outside-top-level]
+    if backend == StorageBackend.PACKED and output.packed.compression_level is not None:
+        from prejectory.io.encoding.packed import zstd_codec  # ruff: ignore[import-outside-top-level]
 
-        _ = MDSDatasetWriter
-    elif backend == StorageBackend.ZARR:
-        from prejectory.io.backends.zarr import ZarrDatasetWriter  # ruff: ignore[import-outside-top-level]
-
-        _ = ZarrDatasetWriter
+        _ = zstd_codec()

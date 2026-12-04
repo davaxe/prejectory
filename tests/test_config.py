@@ -174,13 +174,6 @@ def test_resolve_applies_defaults_without_dataset(tmp_path: Path) -> None:
             precision = "float32"
             recenter_positions = true
 
-            [defaults.output.mds]
-            compression = "zstd:3"
-
-            [defaults.output.zarr]
-            scene_chunk = 128
-            compression_level = 5
-
             [defaults.output.packed]
             compression_level = 7
             """,
@@ -193,9 +186,6 @@ def test_resolve_applies_defaults_without_dataset(tmp_path: Path) -> None:
     assert resolved.output.trajectory_schema == "canonical"
     assert resolved.output.precision == "float32"
     assert resolved.output.recenter_positions is True
-    assert resolved.output.mds.compression == "zstd:3"
-    assert resolved.output.zarr.scene_chunk == 128
-    assert resolved.output.zarr.compression_level == 5
     assert resolved.output.packed.compression_level == 7
 
 
@@ -207,11 +197,14 @@ def test_resolve_applies_defaults_before_dataset(tmp_path: Path) -> None:
             [defaults.runtime]
             jobs = 8
 
-            [defaults.output.mds]
-            compression = "zstd:3"
+            [defaults.output.packed]
+            compression_level = 3
 
             [datasets.demo.runtime]
             jobs = 2
+
+            [datasets.demo.output.packed]
+            compression_level = 9
             """,
         ),
     )
@@ -219,7 +212,7 @@ def test_resolve_applies_defaults_before_dataset(tmp_path: Path) -> None:
     resolved = cfg._resolve_config("demo", _dataset_config())
 
     assert resolved.runtime.jobs == 2
-    assert resolved.output.mds.compression == "zstd:3"
+    assert resolved.output.packed.compression_level == 9
 
 
 def test_defaults_can_use_profiles(tmp_path: Path) -> None:

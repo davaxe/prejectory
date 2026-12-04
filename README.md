@@ -24,11 +24,9 @@ The full guides, reference material, and dataset documentation live on the [docu
 ```bash
 pip install prejectory
 pip install "prejectory[cli]"
-pip install "prejectory[cli,mds]"
-pip install "prejectory[cli,zarr]"
 ```
 
-The base package includes the runtime API and the `pickle` backend. Add `cli` for the command-line interface, `mds` for Mosaic Streaming output, or `zarr` for chunked random-access arrays.
+The base package includes the runtime API and the `packed` and `pickle` backends. Add `cli` for the command-line interface, or `zstd` for compressed packed output on Python before 3.14.
 
 ## CLI Quickstart
 

@@ -7,9 +7,7 @@ provider through :func:`build_writer_provider`.
 Built-in backends:
 
 - `pickle` writes one pickled `SceneRecord` per scene
-- `mds` writes Mosaic Streaming shards
 - `packed` writes scene-contiguous part files with a NumPy index
-- `zarr` writes chunked worker-local array shards
 - `null` executes the full pipeline but discards scene data
 
 Custom backends can be added by registering another backend builder with

@@ -16,25 +16,14 @@ if TYPE_CHECKING:
 class StorageBackend(StrEnum):
     """Supported persisted storage backends."""
 
-    MDS = "mds"
-    """MDS storage backend.
-
-    ??? warning "Extra dependencies"
-        Using MDS requires installing the `prejectory[mds]` extra:
-
-        ``sh
-        pip install prejectory[mds]
-        ``
-    """
     PACKED = "packed"
     """Scene-contiguous packed files read through memory maps.
 
-    Fast random access with no decoding step. Requires no extra dependencies.
+    Fast random access with no decoding step, or with optional per-scene zstd
+    compression. Uncompressed output requires no extra dependencies.
     """
     PICKLE = "pickle"
     """Pickle storage backend. Requires no extra dependencies."""
-    ZARR = "zarr"
-    """Chunked Zarr storage backend with random scene access."""
     NULL = "null"
     """Null storage backend that discards all data. Useful for testing."""
 

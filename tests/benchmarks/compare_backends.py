@@ -1,9 +1,9 @@
 """Compare storage backends at a realistic scale, outside pytest.
 
 Writes the same scenes with every backend, then measures write time, disk
-size, and read speed across several datasets mixed together: open time,
-sequential and shuffled indexed reads with a warm and a cold page cache, MDS's
-own shuffled stream iteration, and a shuffled Torch DataLoader with workers.
+size, and read speed across several datasets combined with ``MixedDataset``:
+open time, sequential and shuffled reads with a warm and a cold page cache,
+and a ``MixedSampler``-ordered Torch DataLoader with workers.
 
 Synthetic mode writes generated ``SceneRecord`` objects with the low-level
 record writers. Real mode processes raw datasets once, keeps the scenes in
@@ -46,10 +46,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
 
     from prejectory.core.scene import Scene
+    from prejectory.io import MixedDataset
     from prejectory.io.records import SceneRecord
     from prejectory.runtime.types import ExecutionPlan
 
-BACKENDS = ("packed", "packed-zstd1", "packed-zstd3", "pickle", "mds", "zarr")
+BACKENDS = ("packed", "packed-zstd1", "packed-zstd3", "pickle")
 SEED = 7
 TOUCH_STRIDE = 256
 
@@ -111,69 +112,16 @@ def split_dirs(root: Path) -> list[Path]:
     return sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith("."))
 
 
-def clean_mds_shared_memory() -> None:
-    from streaming.base.util import clean_stale_shared_memory
-
-    _ = gc.collect()
-    clean_stale_shared_memory()
-
-
 # ---------------------------------------------------------------- readers
 
 
-class Concat:
-    """Map-style concatenation of several readers."""
+def open_mixed(backend: str, roots: Sequence[Path]) -> MixedDataset:
+    """Combine every split of every export into one dataset."""
+    from prejectory.io import MixedDataset
+    from prejectory.io.readers import PackedReader, PickleReader
 
-    def __init__(self, readers: Sequence[Any]) -> None:
-        self.readers: list[Any] = list(readers)
-        self.ends: list[int] = np.cumsum([len(r) for r in self.readers]).tolist()
-
-    def __len__(self) -> int:
-        return self.ends[-1] if self.ends else 0
-
-    def __getitem__(self, at: int) -> SceneRecord:
-        from bisect import bisect_right
-
-        source = bisect_right(self.ends, at)
-        return self.readers[source][at - (self.ends[source - 1] if source else 0)]
-
-
-def open_readers(backend: str, roots: Sequence[Path]) -> list[Any]:
-    readers: list[Any] = []
-    for root in roots:
-        for split in split_dirs(root):
-            if backend.startswith("packed"):
-                from prejectory.io.readers.packed import PackedReader
-
-                readers.append(PackedReader(root, split.name))
-            elif backend == "zarr":
-                from prejectory.io.readers.zarr import ZarrReader
-
-                readers.append(ZarrReader(root, split.name))
-            elif backend == "pickle":
-                from prejectory.io.readers.pickle import PickleReader
-
-                readers.append(PickleReader(root, split.name))
-            else:
-                from prejectory.io.readers.mds import MDSReader
-
-                readers.append(MDSReader(path=root, split=split.name))
-    return readers
-
-
-def mds_streams(roots: Sequence[Path]) -> list[Any]:
-    from streaming import Stream
-
-    return [
-        Stream(local=str(root), split=split.name) for root in roots for split in split_dirs(root)
-    ]
-
-
-def mds_stream_reader(roots: Sequence[Path], *, shuffle: bool) -> Any:
-    from prejectory.io.readers.mds import MDSReader
-
-    clean_mds_shared_memory()
-    return MDSReader(streams=mds_streams(roots), shuffle=shuffle, shuffle_seed=SEED, batch_size=32)
+    reader = PackedReader if backend.startswith("packed") else PickleReader
+    return MixedDataset([reader(root, split.name) for root in roots for split in split_dirs(root)])
 
 
 # ---------------------------------------------------------------- read benchmarks
@@ -186,35 +134,19 @@ def time_reads(reader: Any, order: Sequence[int] | np.ndarray) -> float:
     return (time.perf_counter() - start) / max(1, len(order)) * 1e3
 
 
-def time_iteration(iterable: Any, limit: int) -> float:
-    iterator = iter(iterable)
-    count = 0
-    start = time.perf_counter()
-    for record in iterator:
-        _ = touch(record)
-        count += 1
-        if count >= limit:
-            break
-    return (time.perf_counter() - start) / max(1, count) * 1e3
-
-
 def bench_reads(
     result: Result, backend: str, roots: Sequence[Path], reads: int, workers: int
 ) -> None:
-    def fresh() -> Concat:
-        if backend == "mds":
-            clean_mds_shared_memory()
-        return Concat(open_readers(backend, roots))
+    from prejectory.io import MixedSampler
 
     drop_page_cache(roots[0].parent)
     start = time.perf_counter()
-    mixed = fresh()
+    mixed = open_mixed(backend, roots)
     for reader in mixed.readers:
         _ = touch(reader[0])
     result.put(backend, "open all sources, cold (ms)", (time.perf_counter() - start) * 1e3)
     total = len(mixed)
-    rng = np.random.default_rng(SEED)
-    shuffled = rng.permutation(total)[:reads]
+    shuffled = MixedSampler(mixed, seed=SEED).indices()[:reads]
     sequential = np.arange(min(total, reads))
 
     # Warm the cache once with a full pass, then measure warm reads.
@@ -224,24 +156,9 @@ def bench_reads(
 
     del mixed
     drop_page_cache(roots[0].parent)
-    mixed = fresh()
+    mixed = open_mixed(backend, roots)
     result.put(backend, "shuffled, cold (ms/scene)", time_reads(mixed, shuffled))
     del mixed
-
-    if backend == "mds":
-        # MDS's own path: streams shuffled together and iterated.
-        _ = time_iteration(mds_stream_reader(roots, shuffle=True), total)
-        result.put(
-            backend,
-            "stream shuffle iter, warm (ms/scene)",
-            time_iteration(mds_stream_reader(roots, shuffle=True), reads),
-        )
-        drop_page_cache(roots[0].parent)
-        result.put(
-            backend,
-            "stream shuffle iter, cold (ms/scene)",
-            time_iteration(mds_stream_reader(roots, shuffle=True), reads),
-        )
 
     if workers:
         result.put(
@@ -258,26 +175,20 @@ def _identity(records: list[Any]) -> list[Any]:
 
 def bench_loader(backend: str, roots: Sequence[Path], workers: int) -> float:
     """Return steady-state ms per scene for one shuffled epoch, after the first batch."""
-    import torch
-    from torch.utils.data import ConcatDataset, DataLoader
+    from torch.utils.data import DataLoader
 
-    from prejectory.io.adapters.torch import IterableTorchSceneDataset, TorchSceneDataset
+    from prejectory.io import MixedSampler
+    from prejectory.io.adapters.torch import TorchSceneDataset
 
-    if backend == "mds":
-        dataset: Any = IterableTorchSceneDataset(mds_stream_reader(roots, shuffle=True))
-        shuffle = False
-    else:
-        dataset = ConcatDataset[Any]([TorchSceneDataset(r) for r in open_readers(backend, roots)])
-        shuffle = True
+    mixed = open_mixed(backend, roots)
     loader = DataLoader(
-        dataset,
+        TorchSceneDataset(mixed),
         batch_size=32,
-        shuffle=shuffle,
+        sampler=MixedSampler(mixed, seed=SEED),
         num_workers=workers,
         collate_fn=_identity,
         multiprocessing_context="spawn",
         prefetch_factor=4,
-        generator=torch.Generator().manual_seed(SEED),
     )
     iterator = iter(loader)
     first = next(iterator)
@@ -302,33 +213,11 @@ def write_records(backend: str, root: Path, records: Sequence[SceneRecord]) -> N
         for record in records:
             part.append(record)
         part.close()
-    elif backend == "pickle":
+    else:
         split.mkdir(parents=True)
         for record in records:
             with (split / f"{record.scene_number:08d}.pkl").open("wb") as handle:
                 pickle.dump(record, handle, protocol=pickle.HIGHEST_PROTOCOL)
-    elif backend == "mds":
-        from streaming import MDSWriter
-
-        from prejectory.config.models import MDSOutputConfig
-        from prejectory.io.encoding.mds import encode_mds_row, mds_columns
-
-        columns = mds_columns("float32")
-        size_limit = MDSOutputConfig().size_limit
-        with MDSWriter(out=str(split), columns=columns, size_limit=size_limit) as writer:
-            for record in records:
-                writer.write(dict(encode_mds_row(record)))
-    else:
-        from prejectory.config.models import ZarrOutputConfig
-        from prejectory.io.backends.zarr import ZarrDatasetWriter, _ZarrShard
-
-        shard = _ZarrShard.create(
-            split / "part-00000.zarr", record=records[0], config=ZarrOutputConfig()
-        )
-        for record in records:
-            shard.append(record)
-        shard.flush()
-        ZarrDatasetWriter.finish_dataset(root, splits=None)
 
 
 def run_synthetic(args: argparse.Namespace) -> Result:

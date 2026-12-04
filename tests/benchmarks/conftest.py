@@ -69,43 +69,16 @@ def _write_export(path: Path, backend: str, records: tuple[SceneRecord, ...]) ->
         for record in records:
             with (split / f"{record.scene_number:08d}.pkl").open("wb") as handle:
                 pickle.dump(record, handle, protocol=pickle.HIGHEST_PROTOCOL)
-    elif backend == "mds":
-        pytest.importorskip("streaming")
-        from streaming import MDSWriter  # ruff: ignore[import-outside-top-level]
-
-        from prejectory.io.encoding.mds import encode_mds_row, mds_columns  # ruff: ignore[import-outside-top-level]
-
-        with MDSWriter(
-            out=str(split), columns=mds_columns("float32"), size_limit=4 * 1024**2
-        ) as writer:
-            for record in records:
-                writer.write(dict(encode_mds_row(record)))
-    elif backend == "packed":
+    else:
         from prejectory.io.backends.packed import _PackedPart  # ruff: ignore[import-outside-top-level]  # pyright: ignore[reportPrivateUsage]
 
-        # Use the production part writer, in parts like the Zarr shards below.
+        # Use the production part writer, in parts of 32 scenes like worker output.
+        level = 3 if backend == "packed-zstd" else None
         for start in range(0, len(records), 32):
-            part = _PackedPart.create(split, f"part-{start:05d}")
+            part = _PackedPart.create(split, f"part-{start:05d}", compression_level=level)
             for record in records[start : start + 32]:
                 part.append(record)
             part.close()
-    else:
-        pytest.importorskip("zarr")
-        from prejectory.config.models import ZarrOutputConfig  # ruff: ignore[import-outside-top-level]
-        from prejectory.io.backends.zarr import (  # ruff: ignore[import-outside-top-level]
-            ZarrDatasetWriter,
-            _ZarrShard,  # pyright: ignore[reportPrivateUsage]
-        )
-
-        # Use the production record writer, not a simplified Zarr schema.
-        for start in range(0, len(records), 32):
-            shard = _ZarrShard.create(
-                split / f"part-{start:05d}.zarr", record=records[start], config=ZarrOutputConfig()
-            )
-            for record in records[start : start + 32]:
-                shard.append(record)
-            shard.flush()
-        ZarrDatasetWriter.finish_dataset(path, splits=None)
 
 
 @dataclass
@@ -124,32 +97,23 @@ class SyntheticCorpus:
             self.exports[key] = paths
         return self.exports[key]
 
-    def reader(
-        self, backend: str, streams: int = 1, *, shuffle: bool = False
-    ) -> DatasetReader[SceneRecord]:
+    def reader(self, backend: str, streams: int = 1) -> DatasetReader[SceneRecord]:
         paths = self.paths(backend, streams)
-        if backend == "mds":
-            from streaming import Stream  # ruff: ignore[import-outside-top-level]
+        if streams > 1:
+            from prejectory.io import MixedDataset  # ruff: ignore[import-outside-top-level]
 
-            from prejectory.io.readers.mds import MDSReader  # ruff: ignore[import-outside-top-level]
+            return MixedDataset([self._open(backend, path) for path in paths])
+        return self._open(backend, paths[0])
 
-            return MDSReader(
-                streams=[Stream(local=str(path), split="unsplit") for path in paths],
-                shuffle=shuffle,
-                shuffle_seed=SEED,
-                batch_size=BATCH_SIZE,
-            )
-        if backend == "packed":
+    @staticmethod
+    def _open(backend: str, path: Path) -> DatasetReader[SceneRecord]:
+        if backend.startswith("packed"):
             from prejectory.io.readers.packed import PackedReader  # ruff: ignore[import-outside-top-level]
 
-            return PackedReader(paths[0])
-        if backend == "zarr":
-            from prejectory.io.readers.zarr import ZarrReader  # ruff: ignore[import-outside-top-level]
-
-            return ZarrReader(paths[0])
+            return PackedReader(path)
         from prejectory.io.readers.pickle import PickleReader  # ruff: ignore[import-outside-top-level]
 
-        return PickleReader(paths[0])
+        return PickleReader(path)
 
     def validate(self, reader: DatasetReader[SceneRecord]) -> None:
         # Validate all arrays and metadata independently of the timed consumption.

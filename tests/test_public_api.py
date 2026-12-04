@@ -142,14 +142,10 @@ def test_run_executes_inspected_plan_after_cwd_and_config_change(
         _ = dataset[1]
 
 
-@pytest.mark.parametrize("backend", ["packed", "pickle", "mds", "zarr"])
+@pytest.mark.parametrize("backend", ["packed", "pickle"])
 def test_open_dataset_detects_backend_and_selects_splits(
     run_request: ExecutionRequest, backend: str
 ) -> None:
-    if backend == "mds":
-        pytest.importorskip("streaming")
-    elif backend == "zarr":
-        pytest.importorskip("zarr")
     result = run(
         run_request.model_copy(
             update={
@@ -258,22 +254,6 @@ def test_parallel_packed_export_is_readable(
     assert dataset[0].scene_number == 0
 
 
-def test_parallel_zarr_export_is_readable(run_request: ExecutionRequest) -> None:
-    pytest.importorskip("zarr")
-    result = run(
-        run_request.model_copy(
-            update={
-                "storage_backend": "zarr",
-                "overrides": DatasetConfigPatch(runtime=RuntimePatch(jobs=2)),
-            }
-        )
-    )
-
-    dataset = open_dataset(result.output_dir)
-    assert len(dataset) == result.written_scenes == 1
-    assert dataset[0].scene_number == 0
-
-
 def test_progress_callback_is_observable_and_failure_does_not_publish(
     run_request: ExecutionRequest,
 ) -> None:
@@ -333,7 +313,7 @@ def test_root_import_keeps_optional_frameworks_lazy() -> None:
             "-c",
             (
                 "import prejectory, sys; "
-                "assert not {'torch', 'torch_geometric', 'streaming', 'rich'} & sys.modules.keys()"
+                "assert not {'torch', 'torch_geometric', 'zstandard', 'rich'} & sys.modules.keys()"
             ),
         ],
         capture_output=True,

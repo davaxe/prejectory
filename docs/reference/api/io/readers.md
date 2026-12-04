@@ -6,12 +6,8 @@
 
 ## ::: prejectory.io.readers.DatasetReader
 
+## ::: prejectory.io.readers.PackedReader
+
 ## ::: prejectory.io.readers.PickleReader
-
-## ::: prejectory.io.readers.MDSReaderInitArgs
-
-## ::: prejectory.io.readers.MDSReader
-
-## ::: prejectory.io.readers.ZarrReader
 
 ## ::: prejectory.io.IterableDatasetReader

@@ -3,7 +3,7 @@
 This backend writes one pickled full-horizon `SceneRecord` per scene inside split
 subdirectories such as `train` or `unsplit`. It is the simplest persisted
 backend, requires no optional storage dependency, and is a practical default
-when inspectability matters more than shard-based streaming.
+when inspectability matters more than read speed.
 """
 
 from __future__ import annotations

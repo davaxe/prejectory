@@ -2,6 +2,18 @@
 
 ## Unreleased — Python API simplification
 
+- Add the `packed` storage backend: each scene is one contiguous block in worker part files,
+  read through memory maps, with optional per-scene zstd compression via
+  `output.packed.compression_level`. Compression uses `compression.zstd` on Python 3.14+ and the
+  new `zstd` extra before that.
+- Add `MixedDataset`, `MixSource`, and `MixedSampler` for training on several exports at once,
+  with per-source `repeat` or `samples` weighting, seeded shuffling, and distributed rank
+  partitioning.
+- Remove the `mds` and `zarr` backends, `MDSReader`, `ZarrReader`, their output configuration
+  (`output.mds`, `output.zarr`), and the `mds` and `zarr` extras. Use `packed` instead, and
+  `MixedDataset` in place of combined Mosaic streams. Existing MDS and Zarr exports must be
+  regenerated.
+
 - Remove the Lyft Level 5 integration and its optional dependencies because the dataset is no
   longer publicly available.
 - Add `prejectory.plan`, `run`, and manifest-aware `open_dataset`.

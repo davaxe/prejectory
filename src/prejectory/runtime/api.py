@@ -65,7 +65,7 @@ def execute_plan(
     is complete. Publication uses same-filesystem renames with rollback if the
     final rename fails; it is not a crash-atomic directory exchange.
     """
-    validate_backend_dependencies(plan.storage_backend)
+    validate_backend_dependencies(plan.storage_backend, plan.output_config)
     _check_output_directory(plan.output_dir, overwrite=plan.overwrite)
     start = time.perf_counter()
     plan.output_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -96,7 +96,7 @@ def execute_plan(
             split_directory_name(split): progress.stats.split_counts[split_key(split)]
             for split in output_splits or (None,)
         }
-        # Empty MDS exports may never initialize a writer.
+        # Splits that received no scenes may never have created a directory.
         for name in split_counts:
             (staging / name).mkdir(parents=True, exist_ok=True)
         write_manifest(staging, replace(plan.manifest(), split_counts=split_counts))

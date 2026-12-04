@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from bisect import bisect_right
 from itertools import accumulate
 from pathlib import Path
@@ -21,8 +20,8 @@ if TYPE_CHECKING:
 class OpenedDataset(DatasetReader[SceneRecord], IterableDatasetReader[SceneRecord]):
     """Indexed and iterable records with their manifest and selected partitions.
 
-    Construct with :func:`open_dataset`. Iteration delegates to each backend,
-    preserving MDS worker partitioning; indexing uses global record positions.
+    Construct with :func:`open_dataset`. Iteration visits partitions in order;
+    indexing uses global record positions.
     """
 
     def __init__(
@@ -67,11 +66,11 @@ def open_dataset(
     for unassigned records. Missing paths, splits, and count mismatches raise.
     Only open trusted pickle exports, since unpickling can execute code.
 
-    Use backend-specific readers for remote streams or tuning options.
+    Combine several exports with [`MixedDataset`][prejectory.io.MixedDataset].
     """
     root = Path(path)
     manifest = read_manifest(root)
-    supported = ("packed", "pickle", "mds", "zarr")
+    supported = ("packed", "pickle")
     if manifest.storage_backend not in supported:
         raise UnsupportedStorageBackendError(manifest.storage_backend, supported)
     if (manifest.payload_format, manifest.payload_version) != (
@@ -94,22 +93,10 @@ def open_dataset(
             from prejectory.io.readers.packed import PackedReader  # ruff: ignore[import-outside-top-level]
 
             reader = PackedReader(root, split=name)
-        elif manifest.storage_backend == "pickle":
+        else:
             from prejectory.io.readers.pickle import PickleReader  # ruff: ignore[import-outside-top-level]
 
             reader = PickleReader(root, split=name)
-        elif manifest.storage_backend == "mds":
-            # Empty MDS partitions may have no index/shards.
-            if manifest.split_counts[name] == 0:
-                _validate_empty_mds_split(root / name)
-                continue
-            from prejectory.io.readers.mds import MDSReader  # ruff: ignore[import-outside-top-level]
-
-            reader = MDSReader(path=root, split=name)
-        else:
-            from prejectory.io.readers.zarr import ZarrReader  # ruff: ignore[import-outside-top-level]
-
-            reader = ZarrReader(root, split=name)
         if len(reader) != manifest.split_counts[name]:
             msg = (
                 f"Split {name!r} has {len(reader)} records; "
@@ -150,14 +137,3 @@ def _select_splits(
             raise NotADirectoryError(directory)
 
     return splits
-
-
-def _validate_empty_mds_split(directory: Path) -> None:
-    """MDS cannot open an empty index; verify it without constructing a reader."""
-    index = directory / "index.json"
-    if not index.exists():
-        return
-    payload = json.loads(index.read_text(encoding="utf-8"))
-    if any(shard["samples"] for shard in payload["shards"]):
-        msg = f"Split {directory.name!r} contains MDS samples; manifest declares zero records."
-        raise ConfigurationError(msg)

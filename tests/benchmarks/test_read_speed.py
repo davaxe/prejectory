@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 import pytest
 
-from prejectory.io.base import IterableDatasetReader
+from prejectory.io import MixedDataset, MixedSampler
 from tests.benchmarks.conftest import BATCH_SIZE, SCENES, SEED, SyntheticCorpus
 
 if TYPE_CHECKING:
@@ -18,6 +18,8 @@ if TYPE_CHECKING:
 
     from prejectory.io.base import DatasetReader
     from prejectory.io.records import SceneRecord
+
+BACKENDS = ["packed", "packed-zstd", "pickle"]
 
 pytestmark = [
     pytest.mark.slow,
@@ -76,11 +78,14 @@ def _identity_collate(records: list[Any]) -> list[Any]:
 
 @contextmanager
 def _loader(
-    reader: DatasetReader[SceneRecord], adapter: str, view: str, workers: int
+    reader: DatasetReader[SceneRecord],
+    adapter: str,
+    view: str,
+    workers: int,
+    sampler: MixedSampler | None = None,
 ) -> Generator[Any]:
-    # Only MDS partitions iterable readers itself. Map adapters let DataLoader
-    # partition Pickle/Zarr indices rather than duplicating the epoch per worker.
-    dataset = _wrap(reader, adapter, view, iterable=isinstance(reader, IterableDatasetReader))
+    # Map adapters let DataLoader partition indices between workers.
+    dataset = _wrap(reader, adapter, view, iterable=False)
     import torch  # ruff: ignore[import-outside-top-level]
 
     collate = _identity_collate
@@ -95,6 +100,7 @@ def _loader(
     loader = torch.utils.data.DataLoader(
         dataset,
         batch_size=BATCH_SIZE,
+        sampler=sampler,
         num_workers=workers,
         collate_fn=collate,
         persistent_workers=bool(workers),
@@ -133,7 +139,7 @@ def _measure(
         assert output.agents == benchmark.extra_info["agents_per_round"]
 
 
-@pytest.mark.parametrize("backend", ["packed", "pickle", "mds", "zarr"])
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("pattern", ["sequential", "random"])
 @pytest.mark.benchmark(group="indexed-read", min_rounds=5, max_time=0.5)
 def test_indexed_read_speed(
@@ -154,7 +160,7 @@ def test_indexed_read_speed(
     assert result.agents == sum(r.agent_ids.size for r in synthetic_corpus.records)
 
 
-@pytest.mark.parametrize("backend", ["packed", "pickle", "mds", "zarr"])
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("pattern", ["sequential", "random"])
 @pytest.mark.benchmark(group="indexed-read-fresh-reader")
 def test_fresh_reader_read_speed(
@@ -176,8 +182,8 @@ def test_fresh_reader_read_speed(
         "scenes_per_round": SCENES,
         "cache": "fresh backend; warm OS cache",
     })
-    # Reopen before each round without timing construction. This includes shard
-    # offset/chunk loads that retained readers (especially Zarr) can otherwise skip.
+    # Reopen before each round without timing construction, so index loading and
+    # first-touch mapping costs that a retained reader skips are included.
     result = cast(
         "ReadResult",
         benchmark.pedantic(read, setup=setup, rounds=5, iterations=1, warmup_rounds=1),
@@ -186,7 +192,7 @@ def test_fresh_reader_read_speed(
     assert result.agents == sum(r.agent_ids.size for r in synthetic_corpus.records)
 
 
-@pytest.mark.parametrize("backend", ["packed", "pickle", "mds", "zarr"])
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("view", ["full", "forecast"])
 @pytest.mark.benchmark(group="native-iteration", min_rounds=5, max_time=0.5)
 def test_iteration_read_speed(
@@ -197,7 +203,7 @@ def test_iteration_read_speed(
     _measure(benchmark, reader, synthetic_corpus, "native", view)
 
 
-@pytest.mark.parametrize("backend", ["packed", "pickle", "mds", "zarr"])
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("adapter", ["torch", "pyg"])
 @pytest.mark.parametrize("view", ["full", "forecast"])
 @pytest.mark.parametrize("workers", [0, 2])
@@ -216,34 +222,59 @@ def test_dataloader_read_speed(
         _measure(benchmark, loader, synthetic_corpus, adapter, view, batched=True)
 
 
-@pytest.mark.parametrize("streams", [1, 4, 16])
+class _SampledOrder:
+    """Re-iterable records of a mixed dataset in its sampler's order."""
+
+    def __init__(self, dataset: MixedDataset, sampler: MixedSampler) -> None:
+        self.dataset: MixedDataset = dataset
+        self.sampler: MixedSampler = sampler
+
+    def __iter__(self) -> Generator[SceneRecord]:
+        for at in self.sampler:
+            yield self.dataset[at]
+
+
+def _mixed(
+    corpus: SyntheticCorpus, backend: str, sources: int
+) -> tuple[MixedDataset, MixedSampler]:
+    reader = corpus.reader(backend, sources)
+    dataset = reader if isinstance(reader, MixedDataset) else MixedDataset([reader])
+    assert len(dataset.readers) == sources
+    corpus.validate(dataset)
+    return dataset, MixedSampler(dataset, seed=SEED)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("sources", [1, 4, 16])
 @pytest.mark.parametrize("adapter", ["native", "torch", "pyg"])
 @pytest.mark.parametrize("view", ["full", "forecast"])
-@pytest.mark.benchmark(group="mds-streams", min_rounds=5, max_time=0.5)
-def test_mds_stream_read_speed(
+@pytest.mark.benchmark(group="mixed-sources", min_rounds=5, max_time=0.5)
+def test_mixed_read_speed(
     benchmark: BenchmarkFixture,
     synthetic_corpus: SyntheticCorpus,
-    streams: int,
+    backend: str,
+    sources: int,
     adapter: str,
     view: str,
 ) -> None:
-    reader = synthetic_corpus.reader("mds", streams, shuffle=True)
-    synthetic_corpus.validate(reader)
-    _measure(benchmark, _wrap(reader, adapter, view), synthetic_corpus, adapter, view)
+    dataset, sampler = _mixed(synthetic_corpus, backend, sources)
+    records = _wrap(cast("Any", _SampledOrder(dataset, sampler)), adapter, view)
+    _measure(benchmark, records, synthetic_corpus, adapter, view)
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("adapter", ["torch", "pyg"])
 @pytest.mark.parametrize("view", ["full", "forecast"])
 @pytest.mark.parametrize("workers", [0, 2])
-@pytest.mark.benchmark(group="mds-stream-dataloader", min_rounds=5, max_time=0.5)
-def test_mds_stream_dataloader_read_speed(
+@pytest.mark.benchmark(group="mixed-dataloader", min_rounds=5, max_time=0.5)
+def test_mixed_dataloader_read_speed(
     benchmark: BenchmarkFixture,
     synthetic_corpus: SyntheticCorpus,
+    backend: str,
     adapter: str,
     view: str,
     workers: int,
 ) -> None:
-    reader = synthetic_corpus.reader("mds", 16, shuffle=True)
-    synthetic_corpus.validate(reader)
-    with _loader(reader, adapter, view, workers) as loader:
+    dataset, sampler = _mixed(synthetic_corpus, backend, 16)
+    with _loader(dataset, adapter, view, workers, sampler) as loader:
         _measure(benchmark, loader, synthetic_corpus, adapter, view, batched=True)

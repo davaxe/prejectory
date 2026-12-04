@@ -490,28 +490,6 @@ def test_parallel_execution_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert manifest.dataset_names == ("demo",)
 
 
-def test_parallel_mds_finalizes_worker_shards(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    pytest.importorskip("streaming")
-    from prejectory.io.readers import MDSReader  # ruff: ignore[import-outside-top-level]
-
-    _patch_get_demo_descriptor(monkeypatch)
-    request = _request(
-        tmp_path,
-        storage_backend=StorageBackend.MDS,
-        overrides=DatasetConfigPatch(runtime=RuntimePatch(jobs=2)),
-    )
-
-    result = execute_request(request)
-
-    assert result.stats.written_scenes == 1
-    reader = MDSReader(path=result.output_dir)
-    assert len(reader) == 1
-    assert reader[0].scene_number == 0
-
-
 def test_parallel_finalizes_every_worker(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -186,8 +186,5 @@ radius = 60.0
 
 # Output -------------------------------------------------------------------------------
 
-[datasets.a43.output.mds]
-compression = "zstd:7"
-hashes = ["sha1", "xxh64"]
-size_limit = 33554432
-exist_ok = true
+[datasets.a43.output.packed]
+compression_level = 3
