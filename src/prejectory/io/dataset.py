@@ -71,8 +71,9 @@ def open_dataset(
     """
     root = Path(path)
     manifest = read_manifest(root)
-    if manifest.storage_backend not in {"pickle", "mds", "zarr"}:
-        raise UnsupportedStorageBackendError(manifest.storage_backend, ("pickle", "mds", "zarr"))
+    supported = ("packed", "pickle", "mds", "zarr")
+    if manifest.storage_backend not in supported:
+        raise UnsupportedStorageBackendError(manifest.storage_backend, supported)
     if (manifest.payload_format, manifest.payload_version) != (
         "prejectory.scene",
         1,
@@ -89,7 +90,11 @@ def open_dataset(
     readers: list[DatasetReader[SceneRecord]] = []
     for name in splits:
         reader: DatasetReader[SceneRecord]
-        if manifest.storage_backend == "pickle":
+        if manifest.storage_backend == "packed":
+            from prejectory.io.readers.packed import PackedReader  # ruff: ignore[import-outside-top-level]
+
+            reader = PackedReader(root, split=name)
+        elif manifest.storage_backend == "pickle":
             from prejectory.io.readers.pickle import PickleReader  # ruff: ignore[import-outside-top-level]
 
             reader = PickleReader(root, split=name)

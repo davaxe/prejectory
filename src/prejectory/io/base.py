@@ -26,6 +26,11 @@ class StorageBackend(StrEnum):
         pip install prejectory[mds]
         ``
     """
+    PACKED = "packed"
+    """Scene-contiguous packed files read through memory maps.
+
+    Fast random access with no decoding step. Requires no extra dependencies.
+    """
     PICKLE = "pickle"
     """Pickle storage backend. Requires no extra dependencies."""
     ZARR = "zarr"

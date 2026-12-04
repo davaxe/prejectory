@@ -8,7 +8,7 @@ storage-agnostic in-memory representations of scene records.
 
 ``python
 from prejectory.io.readers import DatasetReader, IterableDatasetReader
-from prejectory.io.readers import MDSReader, MDSReaderInitArgs, PickleReader
+from prejectory.io.readers import MDSReader, MDSReaderInitArgs, PackedReader, PickleReader
 ``
 
 ## Related modules
@@ -27,6 +27,7 @@ from prejectory.core.optional import lazy_dir, resolve_lazy_export
 if TYPE_CHECKING:
     from prejectory.io.base import DatasetReader, IterableDatasetReader
     from prejectory.io.readers.mds import MDSReader, MDSReaderInitArgs
+    from prejectory.io.readers.packed import PackedReader
     from prejectory.io.readers.pickle import PickleReader
     from prejectory.io.readers.zarr import ZarrReader
 
@@ -35,6 +36,7 @@ __all__ = [
     "IterableDatasetReader",
     "MDSReader",
     "MDSReaderInitArgs",
+    "PackedReader",
     "PickleReader",
     "ZarrReader",
 ]
@@ -44,6 +46,7 @@ __lazy_exports__: dict[str, tuple[str, str]] = {
     "DatasetReader": ("prejectory.io.base", "DatasetReader"),
     "MDSReader": ("prejectory.io.readers.mds", "MDSReader"),
     "MDSReaderInitArgs": ("prejectory.io.readers.mds", "MDSReaderInitArgs"),
+    "PackedReader": ("prejectory.io.readers.packed", "PackedReader"),
     "PickleReader": ("prejectory.io.readers.pickle", "PickleReader"),
     "ZarrReader": ("prejectory.io.readers.zarr", "ZarrReader"),
 }

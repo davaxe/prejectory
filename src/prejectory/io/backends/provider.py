@@ -9,7 +9,9 @@ builder that creates a writer provider for one execution run.
 The built-in registry entries are:
 
 - `mds` for shard-based Mosaic Streaming output
+- `packed` for scene-contiguous part files read through memory maps
 - `pickle` for one pickled scene record per file
+- `zarr` for chunked array shards
 - `null` for dry-run style execution without persisted scene data
 """
 
@@ -38,6 +40,8 @@ def build_writer_provider(plan: ExecutionPlan) -> WriterProvider:
     match plan.storage_backend:
         case StorageBackend.MDS:
             return _build_mds_writer_provider(plan)
+        case StorageBackend.PACKED:
+            return _build_packed_writer_provider(plan)
         case StorageBackend.PICKLE:
             return _build_pickle_writer_provider(plan)
         case StorageBackend.ZARR:
@@ -127,6 +131,37 @@ def _create_zarr_writer(
     from prejectory.io.backends.zarr import ZarrDatasetWriter  # ruff: ignore[import-outside-top-level]
 
     return ZarrDatasetWriter(
+        output_dir=output_dir,
+        identifier=worker_id,
+        config=config,
+        prediction_bounds=prediction_bounds,
+        splits=splits,
+    )
+
+
+def _build_packed_writer_provider(plan: ExecutionPlan) -> WriterProvider:
+    return WorkerWriterProvider(
+        create_worker=functools.partial(
+            _create_packed_writer,
+            output_dir=plan.output_dir,
+            config=plan.output_config,
+            prediction_bounds=_prediction_bounds(plan),
+            splits=_output_splits(plan),
+        ),
+    )
+
+
+def _create_packed_writer(
+    worker_id: int,
+    *,
+    output_dir: Path,
+    config: OutputConfig,
+    prediction_bounds: PredictionBounds | None,
+    splits: tuple[DatasetSplit, ...] | None,
+) -> DatasetWriter:
+    from prejectory.io.backends.packed import PackedDatasetWriter  # ruff: ignore[import-outside-top-level]
+
+    return PackedDatasetWriter(
         output_dir=output_dir,
         identifier=worker_id,
         config=config,

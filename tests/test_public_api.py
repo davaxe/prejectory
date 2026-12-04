@@ -141,7 +141,7 @@ def test_run_executes_inspected_plan_after_cwd_and_config_change(
         _ = dataset[1]
 
 
-@pytest.mark.parametrize("backend", ["pickle", "mds", "zarr"])
+@pytest.mark.parametrize("backend", ["packed", "pickle", "mds", "zarr"])
 def test_open_dataset_detects_backend_and_selects_splits(
     run_request: ExecutionRequest, backend: str
 ) -> None:
@@ -236,6 +236,21 @@ def test_failed_replacement_preserves_previous_output(
     assert read_manifest(first.output_dir) == before
     assert len(open_dataset(first.output_dir)) == 1
     assert not list(first.output_dir.parent.glob(f".{first.output_dir.name}-*"))
+
+
+def test_parallel_packed_export_is_readable(run_request: ExecutionRequest) -> None:
+    result = run(
+        run_request.model_copy(
+            update={
+                "storage_backend": "packed",
+                "overrides": DatasetConfigPatch(runtime=RuntimePatch(jobs=2)),
+            }
+        )
+    )
+
+    dataset = open_dataset(result.output_dir)
+    assert len(dataset) == result.written_scenes == 1
+    assert dataset[0].scene_number == 0
 
 
 def test_parallel_zarr_export_is_readable(run_request: ExecutionRequest) -> None:

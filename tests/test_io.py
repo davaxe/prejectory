@@ -131,6 +131,127 @@ def test_mds_parallel_writer_merges_worker_outputs(
     assert {reader[i].scene_number for i in range(len(reader))} == {0, 1}
 
 
+def test_packed_writer_roundtrip_across_worker_parts(tmp_path: Path, scene: Scene) -> None:
+    from prejectory.io.backends.packed import PackedDatasetWriter
+    from prejectory.io.readers import PackedReader
+
+    scene = replace(scene, dataset="demo")
+    bounds = PredictionBounds(2, 3)
+    for worker_id, scene_number in enumerate((7, 8)):
+        writer = PackedDatasetWriter(
+            output_dir=tmp_path,
+            identifier=worker_id,
+            config=output_config(),
+            prediction_bounds=bounds,
+        )
+        writer.write(replace(scene, scene_number=scene_number))
+        writer.finish_local()
+
+    reader = PackedReader(tmp_path)
+    assert len(reader) == 2
+    assert reader[-1].scene_number == 8
+    expected = encode_scene_record(scene, dtype=np.float32, prediction_bounds=bounds)
+    assert_scene_record_equal(reader[0], replace(expected, scene_number=7))
+    assert_scene_record_equal(reader[1], replace(expected, scene_number=8))
+    with pytest.raises(IndexError):
+        _ = reader[2]
+
+
+def test_packed_writer_roundtrips_float64_and_missing_metadata(
+    tmp_path: Path, scene: Scene
+) -> None:
+    from prejectory.io.backends.packed import PackedDatasetWriter
+    from prejectory.io.readers import PackedReader
+
+    config = output_config().model_copy(update={"precision": "float64"})
+    writer = PackedDatasetWriter(tmp_path, identifier=0, config=config)
+    writer.write(scene)
+    writer.finish_local()
+
+    record = PackedReader(tmp_path)[0]
+    assert record.features.dtype == np.float64
+    assert_scene_record_equal(record, encode_scene_record(scene, dtype=np.float64))
+
+
+def test_packed_writer_flush_makes_scenes_readable(tmp_path: Path, scene: Scene) -> None:
+    from prejectory.io.backends.packed import PackedDatasetWriter
+    from prejectory.io.readers import PackedReader
+
+    writer = PackedDatasetWriter(tmp_path, identifier=0, config=output_config())
+    writer.write(replace(scene, scene_number=1))
+    writer.flush_local()
+    assert [record.scene_number for record in PackedReader(tmp_path)] == [1]
+
+    writer.write(replace(scene, scene_number=2))
+    # Unflushed scenes are not described by the index yet.
+    assert len(PackedReader(tmp_path)) == 1
+    writer.finish_local()
+    assert [record.scene_number for record in PackedReader(tmp_path)] == [1, 2]
+
+
+def test_packed_writer_preserves_empty_map_shapes(tmp_path: Path, scene: Scene) -> None:
+    from prejectory.io.backends.packed import PackedDatasetWriter
+    from prejectory.io.readers import PackedReader
+
+    writer = PackedDatasetWriter(tmp_path, identifier=0, config=output_config())
+    writer.write(replace(scene, map_key=None, map_resolver=None))
+    writer.finish_local()
+
+    record = PackedReader(tmp_path)[0]
+    assert record.map_node_positions.shape == (0, 2)
+    assert record.map_edge_indices.shape == (2, 0)
+    assert record.map_edge_types.shape == (0,)
+
+
+def test_packed_reader_returns_read_only_views_and_pickles(tmp_path: Path, scene: Scene) -> None:
+    import pickle  # ruff: ignore[suspicious-pickle-import]
+
+    from prejectory.io.backends.packed import PackedDatasetWriter
+    from prejectory.io.readers import PackedReader
+
+    writer = PackedDatasetWriter(tmp_path, identifier=0, config=output_config())
+    for number in range(3):
+        writer.write(replace(scene, scene_number=number))
+    writer.finish_local()
+
+    reader = PackedReader(tmp_path)
+    record = reader[1]
+    assert not record.features.flags.writeable
+    with pytest.raises(ValueError, match="read-only"):
+        record.features[:] = 0
+    record.position_offset[:] = 123  # offsets are copies
+    assert not np.array_equal(reader[1].position_offset, record.position_offset)
+
+    restored = pickle.loads(pickle.dumps(reader))  # ruff: ignore[suspicious-pickle-usage]
+    assert [r.scene_number for r in restored] == [0, 1, 2]
+    assert_scene_record_equal(restored[2], reader[2])
+
+
+def test_packed_writer_rejects_unconfigured_split(tmp_path: Path, scene: Scene) -> None:
+    from prejectory.core.errors import ConfigurationError
+    from prejectory.io.backends.packed import PackedDatasetWriter
+
+    writer = PackedDatasetWriter(
+        tmp_path, identifier=0, config=output_config(), splits=[DatasetSplit.TRAIN]
+    )
+    with pytest.raises(ConfigurationError, match="no packed writer"):
+        writer.write(replace(scene, split_assignment=DatasetSplit.VAL))
+
+
+def test_packed_reader_rejects_truncated_part(tmp_path: Path, scene: Scene) -> None:
+    from prejectory.io.backends.packed import PackedDatasetWriter
+    from prejectory.io.readers import PackedReader
+
+    writer = PackedDatasetWriter(tmp_path, identifier=0, config=output_config())
+    writer.write(scene)
+    writer.finish_local()
+    part = tmp_path / "unsplit" / "part-00000.bin"
+    _ = part.write_bytes(part.read_bytes()[:-64])
+
+    with pytest.raises(ValueError, match="shorter than its index"):
+        _ = PackedReader(tmp_path)
+
+
 def test_zarr_writer_roundtrip_across_worker_shards(tmp_path: Path, scene: Scene) -> None:
     pytest.importorskip("zarr")
     from prejectory.io.backends.zarr import ZarrDatasetWriter
