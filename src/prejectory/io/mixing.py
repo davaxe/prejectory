@@ -183,11 +183,31 @@ class MixedSampler:
     def indices(self) -> npt.NDArray[np.int64]:
         """Return the dataset indices for the current epoch."""
         rng = np.random.default_rng((self.seed, self.epoch))
-        chosen = [
-            start + _source_indices(size, samples, rng, ordered=not self.shuffle)
-            for start, size, samples in zip(self.starts, self.sizes, self.epoch_sizes, strict=True)
-        ]
-        order = np.concatenate(chosen)
+        # Draw subsets before allocating the final order. NumPy may allocate
+        # scratch space proportional to the source size for a large subset.
+        sources = []
+        for start, size, samples in zip(self.starts, self.sizes, self.epoch_sizes, strict=True):
+            if not samples:
+                continue
+            full, remainder = divmod(samples, size)
+            subset = rng.choice(size, remainder, replace=False) if remainder else None
+            if subset is not None and not self.shuffle:
+                subset.sort()
+            sources.append((start, size, full, subset))
+
+        order = np.empty(sum(self.epoch_sizes), dtype=np.int64)
+        offset = 0
+        for start, size, full, subset in sources:
+            if full:
+                end = offset + full * size
+                order[offset:end].reshape(full, size)[:] = np.arange(
+                    start, start + size, dtype=np.int64
+                )
+                offset = end
+            if subset is not None:
+                end = offset + len(subset)
+                np.add(subset, start, out=order[offset:end])
+                offset = end
         if self.shuffle:
             rng.shuffle(order)
         return order
@@ -253,19 +273,6 @@ def _weighted_counts(
     for source in order[:remaining]:
         counts[source] += 1
     return tuple(counts)
-
-
-def _source_indices(
-    size: int, samples: int, rng: np.random.Generator, *, ordered: bool
-) -> npt.NDArray[np.int64]:
-    if samples == 0:
-        return np.empty(0, dtype=np.int64)
-    full, remainder = divmod(samples, size)
-    parts = [np.arange(size, dtype=np.int64)] * full if full else []
-    if remainder:
-        subset = rng.choice(size, remainder, replace=False).astype(np.int64)
-        parts.append(np.sort(subset) if ordered else subset)
-    return np.concatenate(parts)
 
 
 def _open_source(source: MixSource) -> DatasetReader[SceneRecord]:
