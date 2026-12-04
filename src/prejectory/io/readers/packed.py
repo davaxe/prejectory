@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from math import prod
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast, override
 
@@ -49,30 +50,21 @@ class PackedReader(DatasetReader[SceneRecord]):
         self._compressed: bool = compression == "zstd"
         if self._compressed:
             _ = layout.zstd_codec()  # Fail on open if zstd is unavailable.
-        indexes: list[npt.NDArray[np.int64]] = []
         offsets: list[npt.NDArray[np.float64]] = []
-        part_ids: list[npt.NDArray[np.int64]] = []
+        # Keep one representation of the index. Python rows avoid converting NumPy
+        # scalars on every access and no duplicate NumPy index travels to workers.
+        self._rows: list[list[int]] = []
+        self._parts_of: list[int] = []
         self._part_paths: tuple[Path, ...] = tuple(parts)
         for part_id, part in enumerate(parts):
             index, offset = _load_part_index(part, compressed=self._compressed)
-            indexes.append(index)
             offsets.append(offset)
-            part_ids.append(np.full(len(index), part_id, dtype=np.int64))
+            self._rows.extend(cast("list[list[int]]", index.tolist()))
+            self._parts_of.extend([part_id] * len(index))
 
-        width = len(layout.INDEX_COLUMNS)
-        self._index: npt.NDArray[np.int64] = (
-            np.concatenate(indexes) if indexes else np.empty((0, width), dtype=np.int64)
-        )
         self._offsets: npt.NDArray[np.float64] = (
             np.concatenate(offsets) if offsets else np.empty((0, 2), dtype=np.float64)
         )
-        self._part_of: npt.NDArray[np.int64] = (
-            np.concatenate(part_ids) if part_ids else np.empty((0,), dtype=np.int64)
-        )
-        # Rows as Python ints: indexing a NumPy row per access costs more than
-        # the read itself.
-        self._rows: list[list[int]] = cast("list[list[int]]", self._index.tolist())
-        self._parts_of: list[int] = cast("list[int]", self._part_of.tolist())
         self._maps: list[np.memmap[Any, np.dtype[np.uint8]] | None] = [None] * len(parts)
 
     @override
@@ -105,13 +97,8 @@ class PackedReader(DatasetReader[SceneRecord]):
         )
         arrays: list[npt.NDArray[Any]] = []
         for dtype, shape in shapes:
-            count = 1
-            for size in shape:
-                count *= size
-            arrays.append(
-                np.frombuffer(buffer, dtype=dtype, count=count, offset=position).reshape(shape)
-            )
-            position += layout.padded(count * dtype.itemsize)
+            arrays.append(np.ndarray(shape, dtype=dtype, buffer=buffer, offset=position))
+            position += layout.padded(prod(shape) * dtype.itemsize)
 
         (
             features,
