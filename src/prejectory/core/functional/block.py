@@ -1,4 +1,4 @@
-# ty: ignore[invalid-assignment, invalid-return-type]
+# ty: ignore[invalid-assignment, invalid-explicit-return]
 # Work around lost constrained DataFrameT relationships in ty.
 # https://github.com/astral-sh/ty/issues/688
 
