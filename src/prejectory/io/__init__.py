@@ -10,6 +10,7 @@ from prejectory.io import (
     read_manifest,
     write_manifest,
 )
+from prejectory.io import MixedDataset, MixedSampler, MixSource, open_dataset
 ``
 
 Output configuration models live under [`prejectory.config`][] so the
@@ -29,6 +30,7 @@ from prejectory.io.manifest import (
     read_manifest,
     write_manifest,
 )
+from prejectory.io.mixing import MixedDataset, MixedSampler, MixSource
 from prejectory.io.records import ForecastRecord, PredictionBounds, SceneRecord
 
 __all__ = [
@@ -36,6 +38,9 @@ __all__ = [
     "DatasetReader",
     "ForecastRecord",
     "IterableDatasetReader",
+    "MixSource",
+    "MixedDataset",
+    "MixedSampler",
     "OpenedDataset",
     "PredictionBounds",
     "PredictionTaskManifest",
