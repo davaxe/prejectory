@@ -185,7 +185,7 @@ class MixedSampler:
         rng = np.random.default_rng((self.seed, self.epoch))
         # Draw subsets before allocating the final order. NumPy may allocate
         # scratch space proportional to the source size for a large subset.
-        sources = []
+        sources: list[tuple[int, int, int, npt.NDArray[np.int64] | None]] = []
         for start, size, samples in zip(self.starts, self.sizes, self.epoch_sizes, strict=True):
             if not samples:
                 continue
@@ -206,7 +206,7 @@ class MixedSampler:
                 offset = end
             if subset is not None:
                 end = offset + len(subset)
-                np.add(subset, start, out=order[offset:end])
+                _ = np.add(subset, start, out=order[offset:end])
                 offset = end
         if self.shuffle:
             rng.shuffle(order)

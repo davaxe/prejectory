@@ -17,7 +17,7 @@ from contextlib import suppress
 from dataclasses import replace
 from itertools import product
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import psutil
@@ -184,7 +184,7 @@ def run_case(args: argparse.Namespace) -> dict[str, object]:
 
 
 def batch_size(batch: Any) -> int:  # ruff: ignore[any-type]
-    return len(batch) if isinstance(batch, list) else int(batch.num_graphs)
+    return len(cast("list[object]", batch)) if isinstance(batch, list) else int(batch.num_graphs)
 
 
 def main(argv: Sequence[str] | None = None) -> None:
