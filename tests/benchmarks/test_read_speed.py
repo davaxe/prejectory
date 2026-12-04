@@ -133,7 +133,7 @@ def _measure(
         assert output.agents == benchmark.extra_info["agents_per_round"]
 
 
-@pytest.mark.parametrize("backend", ["pickle", "mds", "zarr"])
+@pytest.mark.parametrize("backend", ["packed", "pickle", "mds", "zarr"])
 @pytest.mark.parametrize("pattern", ["sequential", "random"])
 @pytest.mark.benchmark(group="indexed-read", min_rounds=5, max_time=0.5)
 def test_indexed_read_speed(
@@ -154,7 +154,7 @@ def test_indexed_read_speed(
     assert result.agents == sum(r.agent_ids.size for r in synthetic_corpus.records)
 
 
-@pytest.mark.parametrize("backend", ["pickle", "mds", "zarr"])
+@pytest.mark.parametrize("backend", ["packed", "pickle", "mds", "zarr"])
 @pytest.mark.parametrize("pattern", ["sequential", "random"])
 @pytest.mark.benchmark(group="indexed-read-fresh-reader")
 def test_fresh_reader_read_speed(
@@ -186,7 +186,7 @@ def test_fresh_reader_read_speed(
     assert result.agents == sum(r.agent_ids.size for r in synthetic_corpus.records)
 
 
-@pytest.mark.parametrize("backend", ["pickle", "mds", "zarr"])
+@pytest.mark.parametrize("backend", ["packed", "pickle", "mds", "zarr"])
 @pytest.mark.parametrize("view", ["full", "forecast"])
 @pytest.mark.benchmark(group="native-iteration", min_rounds=5, max_time=0.5)
 def test_iteration_read_speed(
@@ -197,7 +197,7 @@ def test_iteration_read_speed(
     _measure(benchmark, reader, synthetic_corpus, "native", view)
 
 
-@pytest.mark.parametrize("backend", ["pickle", "mds", "zarr"])
+@pytest.mark.parametrize("backend", ["packed", "pickle", "mds", "zarr"])
 @pytest.mark.parametrize("adapter", ["torch", "pyg"])
 @pytest.mark.parametrize("view", ["full", "forecast"])
 @pytest.mark.parametrize("workers", [0, 2])

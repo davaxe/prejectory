@@ -80,6 +80,15 @@ def _write_export(path: Path, backend: str, records: tuple[SceneRecord, ...]) ->
         ) as writer:
             for record in records:
                 writer.write(dict(encode_mds_row(record)))
+    elif backend == "packed":
+        from prejectory.io.backends.packed import _PackedPart  # ruff: ignore[import-outside-top-level]  # pyright: ignore[reportPrivateUsage]
+
+        # Use the production part writer, in parts like the Zarr shards below.
+        for start in range(0, len(records), 32):
+            part = _PackedPart.create(split, f"part-{start:05d}")
+            for record in records[start : start + 32]:
+                part.append(record)
+            part.close()
     else:
         pytest.importorskip("zarr")
         from prejectory.config.models import ZarrOutputConfig  # ruff: ignore[import-outside-top-level]
@@ -130,6 +139,10 @@ class SyntheticCorpus:
                 shuffle_seed=SEED,
                 batch_size=BATCH_SIZE,
             )
+        if backend == "packed":
+            from prejectory.io.readers.packed import PackedReader  # ruff: ignore[import-outside-top-level]
+
+            return PackedReader(paths[0])
         if backend == "zarr":
             from prejectory.io.readers.zarr import ZarrReader  # ruff: ignore[import-outside-top-level]
 

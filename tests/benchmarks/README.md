@@ -1,6 +1,6 @@
 # Read benchmarks
 
-Benchmarks Pickle, MDS, and Zarr reads, Torch/PyG DataLoaders, and combined MDS
+Benchmarks Packed, Pickle, MDS, and Zarr reads, Torch/PyG DataLoaders, and combined MDS
 streams using 128 synthetic scenes. No external datasets are needed.
 
 ```sh
