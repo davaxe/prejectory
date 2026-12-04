@@ -4,24 +4,27 @@ hide:
   - toc
   - path
 ---
+# Home { #__skip }
+
 <div class="landing" markdown>
 
 <div class="hero">
-  <img alt="Prejectory logo" src="assets/prejectory-header.png" class="hero__image">
+  <img alt="Prejectory logo" src="assets/prejectory-header-light.svg#only-light" class="hero__image">
+  <img alt="Prejectory logo" src="assets/prejectory-header-dark.svg#only-dark" class="hero__image">
   <p class="hero__eyebrow">Trajectory preprocessing toolkit</p>
 
   <div class="hero__badges">
     <a class="hero__badge" href="https://pypi.org/project/prejectory/">
-      <img alt="PyPI" src="https://img.shields.io/pypi/v/prejectory">
+      <img alt="PyPI" src="https://img.shields.io/pypi/v/prejectory?color=c2410c">
     </a>
     <a class="hero__badge" href="https://pypi.org/project/prejectory/">
-      <img alt="Python versions" src="https://img.shields.io/pypi/pyversions/prejectory">
+      <img alt="Python versions" src="https://img.shields.io/pypi/pyversions/prejectory?color=c2410c">
     </a>
     <a class="hero__badge" href="https://www.apache.org/licenses/LICENSE-2.0">
-      <img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-2F2F2F.svg">
+      <img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-c2410c.svg">
     </a>
     <a class="hero__badge" href="https://arxiv.org/abs/2405.00604">
-      <img alt="ArXiv link" src="https://img.shields.io/static/v1?label=arXiv&message=Paper&color=8A2BE2&logo=arxiv">
+      <img alt="ArXiv link" src="https://img.shields.io/static/v1?label=arXiv&message=Paper&color=c2410c&logo=arxiv">
     </a>
   </div>
 </div>
@@ -43,42 +46,42 @@ uv pip install prejectory
 
 <div class="grid cards" markdown>
 
--   [:material-rocket-launch:{ .lg .middle } __Install__](start/installation/)
+-   [:lucide-download:{ .lg .middle } __Install__](start/installation/)
 
     ---
 
     Install `prejectory` and the optional extras needed for your datasets, readers, and training stack.
 
 
--   [:material-terminal:{ .lg .middle } __First CLI run__](start/first-run-cli/)
+-   [:lucide-square-terminal:{ .lg .middle } __First CLI run__](start/first-run-cli/)
 
     ---
 
     Inspect a dataset, preview resolved configuration, and run `process --plan` before writing outputs.
 
 
--   [:material-language-python:{ .lg .middle } __Python usage__](start/python-entry/)
+-   [:lucide-code-xml:{ .lg .middle } __Python usage__](start/python-entry/)
 
     ---
 
     Use the public Python API to inspect datasets, resolve config, plan runs, and execute processing.
 
 
--   [:material-map-search:{ .lg .middle } __Dataset reference__](reference/datasets/)
+-   [:lucide-database:{ .lg .middle } __Dataset reference__](reference/datasets/)
 
     ---
 
     Browse supported datasets, expected on-disk structure, and source links before preparing raw data locally.
 
 
--   [:material-tune:{ .lg .middle } __Configuration reference__](reference/configuration/)
+-   [:lucide-sliders-horizontal:{ .lg .middle } __Configuration reference__](reference/configuration/)
 
     ---
 
     Look up the TOML config surface, section layout, and field behavior when you need exact option details.
 
 
--   [:material-api:{ .lg .middle } __API reference__](reference/api/)
+-   [:lucide-book-open:{ .lg .middle } __API reference__](reference/api/)
 
     ---
 

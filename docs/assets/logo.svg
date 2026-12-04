@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" role="img" aria-label="prejectory">
+  <title>prejectory</title>
+  <g fill="#ea580c">
+    <circle cx="4.5" cy="29" r="2.4" fill-opacity=".35"/>
+    <circle cx="11.5" cy="26.5" r="2.8" fill-opacity=".65"/>
+  </g>
+  <g fill="none" stroke="#ea580c" stroke-width="3.6" stroke-linecap="round">
+    <path d="M27 24C34 24 37 13 44.5 12"/>
+    <path d="M27 24H44.5" stroke-opacity=".6"/>
+    <path d="M27 24C34 24 37 35 44.5 36" stroke-opacity=".35"/>
+    <circle cx="21" cy="24" r="5.2"/>
+  </g>
+</svg>

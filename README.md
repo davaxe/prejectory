@@ -1,5 +1,8 @@
 <div align="center">
-  <img alt="Prejectory header" src="https://raw.githubusercontent.com/davaxe/prejectory/dev/docs/assets/prejectory-header.png" width="800", style="max-width: 100%; height: auto;">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/davaxe/prejectory/dev/docs/assets/prejectory-header-dark.svg">
+    <img alt="Prejectory header" src="https://raw.githubusercontent.com/davaxe/prejectory/dev/docs/assets/prejectory-header-light.svg" width="700" style="max-width: 100%; height: auto;">
+  </picture>
 
 ______________________________________________________________________
 

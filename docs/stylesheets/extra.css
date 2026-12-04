@@ -1,16 +1,37 @@
+/* Palette: Signal Orange */
 :root {
-    --drona-header-bg:
-        linear-gradient(320deg,
-            rgba(113, 186, 255, 1) 0%,
-            rgba(25, 145, 255, 1) 35%,
-            rgba(0, 135, 255, 1) 100%);
-
-    --md-accent-fg-color: rgba(25, 145, 255, 1);
-    --md-primary-fg-color: var(--md-accent-fg-color);
+    --md-primary-fg-color: #c2410c;
+    --md-primary-fg-color--light: #ea580c;
+    --md-primary-fg-color--dark: #9a3412;
+    --md-accent-fg-color: #9a3412;
+    --md-accent-fg-color--transparent: #c2410c1a;
 }
 
-.md-header {
-    background: var(--drona-header-bg);
+[data-md-color-scheme="slate"] {
+    --md-hue: 25deg;
+    --md-primary-fg-color: #fb923c;
+    --md-typeset-a-color: #fb923c;
+    --md-accent-fg-color: #fdba74;
+    --md-accent-fg-color--transparent: #fb923c1f;
+}
+
+/* Admonitions: road-sign colours, kept clear of the brand orange */
+.md-typeset .note { --admonition-color: #0ea5e9; }
+.md-typeset .info { --admonition-color: #2563eb; }
+.md-typeset .tip { --admonition-color: #16a34a; }
+.md-typeset .warning { --admonition-color: #ca8a04; }
+.md-typeset .danger { --admonition-color: #dc2626; }
+
+.md-typeset :is(.admonition, details):is(.note, .info, .tip, .warning, .danger) {
+    background-color: color-mix(in srgb, var(--admonition-color) 10%, transparent);
+}
+
+.md-typeset :is(.note, .info, .tip, .warning, .danger)> :is(.admonition-title, summary)::before {
+    background-color: var(--admonition-color);
+}
+
+.md-typeset :is(.note, .info, .tip, .warning, .danger)> :is(.admonition-title, summary)::after {
+    color: var(--admonition-color);
 }
 
 .md-typeset h1#__skip {
@@ -19,46 +40,6 @@
 
 .md-typeset h2 {
     border-bottom: 1px var(--md-default-fg-color--lightest) solid;
-}
-
-.md-header__title,
-.md-header__button,
-.md-tabs__item,
-.md-header__source {
-    color: #ffff
-}
-
-.md-search__button {
-    color: #ffff;
-    background: rgba(255, 255, 255, 0.1);
-}
-
-.md-search__button::before {
-    background: white;
-}
-
-.md-search__button::after {
-    background: rgba(13, 41, 82, 0.5);
-}
-
-.md-search__button:hover,
-.md-search__button:focus-visible {
-    background: rgba(255, 255, 255, 0.2);
-    color: white;
-}
-
-.command-block> :first-child {
-    margin-top: 0;
-}
-
-.command-block> :last-child {
-    margin-bottom: 0;
-}
-
-.full-figure figcaption {
-    max-width: 100%;
-    width: 100%;
-    text-align: left;
 }
 
 .summary-grid {
@@ -146,60 +127,25 @@
     }
 }
 
-/* Full-width table wrapper */
+/* Tables: full page width (the theme's scroll wrapper still handles overflow),
+   with a branded header row on top of the theme's own table style */
 .md-typeset__table {
     display: block;
-    width: 100%;
-    margin: 1.25rem 0;
-    overflow-x: auto;
 }
 
-/* Base table */
 .md-typeset table:not([class]) {
     display: table;
     width: 100%;
-    min-width: 100%;
-    border-collapse: collapse;
-    table-layout: auto;
-    background: var(--md-default-bg-color);
-    color: var(--md-default-fg-color);
-    border: 1px solid var(--md-typeset-table-color);
-    overflow: hidden;
-    box-shadow: var(--md-shadow-z1);
 }
 
-.md-typeset table:not([class]) thead {
-    background: var(--md-code-bg-color);
+/* Keep keys in the first column on one line */
+.md-typeset table:not([class]) td:first-child code {
+    white-space: nowrap;
 }
 
-.md-typeset table:not([class]) thead th {
+.md-typeset table:not([class]) th {
     color: var(--md-typeset-a-color);
     border-bottom: 1.5px solid var(--md-primary-fg-color);
-}
-
-/* Cells */
-.md-typeset table:not([class]) th,
-.md-typeset table:not([class]) td {
-    padding: 0.85rem 1rem;
-    border-bottom: 1px solid var(--md-typeset-table-color--light);
-    vertical-align: middle;
-}
-
-/* Hover state */
-.md-typeset table:not([class]) tbody tr:hover {
-    background: var(--md-accent-fg-color--transparent);
-    transition: background-color 160ms ease;
-}
-
-/* Remove last border */
-.md-typeset table:not([class]) tbody tr:last-child td {
-    border-bottom: none;
-}
-
-/* Optional: nicer inline code inside tables */
-.md-typeset table:not([class]) td code {
-    border: 0.75px solid var(--md-typeset-table-color);
-    padding: 0.08rem 0.208em;
 }
 
 .landing {
@@ -208,23 +154,13 @@
     margin: 0 auto;
 }
 
-.eyebrow {
-    font-size: 0.75rem;
-    font-weight: 600;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: var(--md-default-fg-color--light);
-}
-
 .hero {
     text-align: center;
-    padding: 3rem 1rem 0.5rem;
+    padding: 1.5rem 1rem 0.5rem;
 }
 
 .hero__image {
     width: min(42rem, 100%);
-    border-radius: 1.75rem;
-    box-shadow: var(--md-shadow-z2);
 }
 
 .hero__eyebrow {
@@ -263,25 +199,6 @@
     display: block;
     height: 0.9rem;
     box-shadow: var(--md-shadow-z1);
-}
-
-.themed-iframe-figure .only-light,
-.themed-iframe-figure .only-dark {
-    display: block;
-    width: 100%;
-    height: 500px;
-    border: solid 1px var(--md-typeset-table-color);
-    border-radius: 0.4rem;
-    background: var(--md-default-bg-color)
-}
-
-
-[data-md-color-scheme="default"] .themed-iframe-figure .only-dark {
-    display: none;
-}
-
-[data-md-color-scheme="slate"] .themed-iframe-figure .only-light {
-    display: none;
 }
 
 .md-typeset a code,
