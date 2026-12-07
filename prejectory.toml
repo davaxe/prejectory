@@ -1,187 +1,161 @@
 # Example project config.
 #
-# This file doubles as a parser-validated example config for docs and tests.
-# Keep it aligned with the current public configuration model.
+# A multi-dataset setup that prepares highway, intersection, and urban driving
+# data plus pedestrian data for trajectory prediction training. Values resolve
+# in layers: dataset descriptor defaults -> [defaults] -> [datasets.<name>]
+# (with any `uses` profiles applied in declared order) -> CLI overrides.
 #
-# - Every section is a patch over the dataset defaults; omitted keys are inherited.
-# - Use "clear" to remove an inherited optional block (and `task = "none"` for tasks).
-# - Screening rule maps merge by rule name; `mode` and `remove` are section-local.
-# - Weighted assignment strategies require an explicit `ratio`.
+# Preview the resolved config for one dataset before processing:
+#
+#   prejectory process ind --input data/ind/raw --output data/ind/processed \
+#       --config prejectory.toml --storage-backend packed --plan
 
 
-# --------------------------------------------------------------------------------------
-# Shared profiles
-# --------------------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Project-wide defaults
+# ---------------------------------------------------------------------------
 
-[profiles.fast.runtime]
-jobs = 4
+[defaults.runtime]
+jobs = "auto"
 
-[profiles.high_precision.output]
-trajectory_schema = "positions_velocity_yaw"
-precision = "float64"
+[defaults.output]
+trajectory_schema = "canonical"
+precision = "float32"
 recenter_positions = true
 
+[defaults.output.packed]
+compression_level = 3
 
-# Basic screening profile --------------------------------------------------------------
-
-[profiles.basic_screening.screening.cleanup]
-mode = "extend"
-
-[profiles.basic_screening.screening.cleanup.remove_animals]
-rule = "exclude"
-categories = ["ANIMAL"]
-
-[profiles.basic_screening.screening.cleanup.remove_unimportant]
-rule = "exclude"
-categories = ["UNIMPORTANT"]
-
-
-# Strict screening profile -------------------------------------------------------------
-
-[profiles.strict_screening.screening.agents]
-mode = "extend"
-
-[profiles.strict_screening.screening.agents.no_gap]
-rule = "max_gap"
-maximum = 0
-
-[profiles.strict_screening.screening.agents.stationary]
-rule = "min_distance"
-minimum = 4
-
-[profiles.strict_screening.screening.agents.stationary.tolerance]
-absolute = 100
-
-[profiles.strict_screening.screening.scenes]
-mode = "extend"
-
-[profiles.strict_screening.screening.scenes.min_agents]
-rule = "agent_range"
-minimum = 12
-
-
-# --------------------------------------------------------------------------------------
-# Dataset: waymo
-# --------------------------------------------------------------------------------------
-
-[datasets.waymo]
-uses = ["strict_screening"]
-
-# No dataset-local screening patch is needed here.
-# The strict_screening profile already extends the agent and scene rule maps.
-
-
-# --------------------------------------------------------------------------------------
-# Dataset: a43
-# --------------------------------------------------------------------------------------
-
-[datasets.a43]
-uses = ["basic_screening", "high_precision"]
-
-
-# Runtime ------------------------------------------------------------------------------
-
-# [datasets.a43.runtime]
-# jobs = 1
-
-
-# Scenes -------------------------------------------------------------------------------
-#
-# This section answers:
-# - what does one scene look like?
-# - how are scenes sampled from raw data?
-# - should trajectories be resampled before scene construction?
-
-[datasets.a43.scenes]
-horizon_frames = 80
-sample_time = 0.1
-
-[datasets.a43.scenes.window]
-step = 15
-
-[datasets.a43.scenes.resample]
-up = 2
-down = 1
-method = "cubic"
-coordinates = ["x", "y"]
-emit_velocity = true
-emit_acceleration = true
-
-
-# Screening ----------------------------------------------------------------------------
-#
-# Screening is separated from scene sampling so it reads as an independent policy layer.
-# The three namespaces below stay because they are genuinely distinct:
-# - cleanup: row/agent removal before validation
-# - scene: whole-scene acceptance rules
-# - agent: per-agent validity rules
-#
-# Breaking change:
-# `remove` is no longer global under `[screening]`.
-# It is now local to each rule namespace.
-
-[datasets.a43.screening.cleanup]
-mode = "extend"
-remove = ["remove_unimportant"]  # from the basic_screening profile
-
-[datasets.a43.screening.cleanup.trim_static]
+# Static clutter is never useful as a prediction target. This extends each
+# dataset's built-in cleanup rules instead of replacing them.
+[defaults.screening.cleanup.drop_static]
 rule = "exclude"
 categories = ["STATIC_OBJECT", "UNIMPORTANT"]
 
-[datasets.a43.screening.scenes]
-mode = "extend"
 
-[datasets.a43.screening.scenes.min_context]
-rule = "agent_range"
-minimum = 2
+# ---------------------------------------------------------------------------
+# Reusable profiles
+# ---------------------------------------------------------------------------
 
-[datasets.a43.screening.agents]
-mode = "extend"
-
-[datasets.a43.screening.agents.anchor_present]
-rule = "frames"
-frames = [19]
-
-[datasets.a43.screening.agents.anchor_present.tolerance]
-absolute = 1
-relative = 0.05
-
-[datasets.a43.screening.agents.anchor_present.selector]
-mode = "include"
-categories = ["CAR"]
-
-[datasets.a43.screening.agents.observation_floor]
-rule = "min_observations"
-minimum = 8
-
-
-# Split --------------------------------------------------------------------------------
-#
-# Weighted assignment strategies now require an explicit ratio.
-
-[datasets.a43.assign]
-strategy = "shuffled-time"
-segments = 8
-gap = 2
-
-[datasets.a43.assign.ratio]
-train = 0.7
-val = 0.2
-test = 0.1
-
-
-# Map ----------------------------------------------------------------------------------
-
-[datasets.a43.map]
+# Local map crops for road-user datasets with dense urban maps.
+[profiles.local_map.map]
 min_distance = 1.0
 interpolation_distance = 2.5
 
-[datasets.a43.map.extraction]
+[profiles.local_map.map.extraction]
 mode = "circle"
 radius = 60.0
 
+[profiles.local_map.map.edge_types]
+exclude = ["VIRTUAL"]
 
-# Output -------------------------------------------------------------------------------
+[profiles.local_map.map.edge_types.remap]
+LINE_THIN_DOUBLE = "LINE_THIN"
+LINE_THIN_DOUBLE_DASHED = "LINE_THIN_DASHED"
 
-[datasets.a43.output.packed]
-compression_level = 3
+# Scene quality floor for vehicle-centric datasets.
+[profiles.vehicle_quality.screening.scenes.min_context]
+rule = "agent_range"
+minimum = 2
+
+[profiles.vehicle_quality.screening.agents.short_gaps]
+rule = "max_gap"
+maximum = 5
+selector = { mode = "include", categories = ["CAR", "TRUCK", "BUS", "VAN"] }
+tolerance = { relative = 0.1 }
+
+
+# ---------------------------------------------------------------------------
+# highD: highway recordings, sampled around lane changes
+# ---------------------------------------------------------------------------
+
+[datasets.highd]
+uses = ["vehicle_quality"]
+
+[datasets.highd.scenes.window]
+step = 25
+policy = "strict"
+
+[datasets.highd.scenes.lane_change]
+persist = 25
+margin_before = 50
+margin_after = 25
+negative_keep_every = 5
+
+[datasets.highd.map.extraction]
+mode = "bounding_box"
+width = 200.0
+height = 40.0
+
+# Whole recordings go to one split so no highway segment leaks across splits.
+[datasets.highd.assign]
+strategy = "source"
+ratio = { train = 0.8, val = 0.1, test = 0.1 }
+
+
+# ---------------------------------------------------------------------------
+# inD: intersections, split along time to avoid overlapping windows leaking
+# ---------------------------------------------------------------------------
+
+[datasets.ind]
+uses = ["local_map", "vehicle_quality"]
+
+[datasets.ind.scenes.window]
+step = 10
+
+# Pedestrian interaction is the focus here; drop vehicle-only scenes.
+[datasets.ind.screening.scenes.has_pedestrian]
+rule = "category_range"
+ranges = { PEDESTRIAN = { minimum = 1 } }
+
+[datasets.ind.screening.agents.moving]
+rule = "min_distance"
+minimum = 2.0
+selector = { mode = "exclude", categories = ["PEDESTRIAN"] }
+tolerance = { relative = 0.25 }
+
+[datasets.ind.assign]
+strategy = "shuffled-time"
+ratio = { train = 0.7, val = 0.15, test = 0.15 }
+segments = 20
+gap = 2
+
+
+# ---------------------------------------------------------------------------
+# Argoverse 2: keep the official benchmark splits and task
+# ---------------------------------------------------------------------------
+
+[datasets.argoverse2]
+uses = ["local_map"]
+task = "benchmark"
+
+[datasets.argoverse2.read]
+strategy = "native"
+splits = ["train", "val"]
+
+[datasets.argoverse2.assign]
+strategy = "preserve-native"
+
+[datasets.argoverse2.output]
+trajectory_schema = "positions_velocity_yaw"
+
+[datasets.argoverse2.loader_options]
+file_batch_size = 200
+
+
+# ---------------------------------------------------------------------------
+# ETH: pedestrian benchmark, no map, keep the original leave-one-out splits
+# ---------------------------------------------------------------------------
+
+[datasets.eth.scenes.resample]
+up = 4
+down = 1
+method = "cubic"
+emit_velocity = true
+
+[datasets.eth.screening.scenes.min_context]
+rule = "agent_range"
+minimum = 1
+
+[datasets.eth.assign]
+strategy = "preserve-native"
