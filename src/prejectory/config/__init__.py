@@ -14,11 +14,11 @@ from prejectory.config.models import (
     MapEdgeTypeRules,
     MapEdgeTypeRulesPatch,
     MapPatch,
-    MDSOutputConfig,
-    MDSOutputPatch,
     NoAssign,
     OutputConfig,
     OutputPatch,
+    PackedOutputConfig,
+    PackedOutputPatch,
     PredictionTaskConfig,
     PreserveNativeAssign,
     ReadAll,
@@ -41,8 +41,6 @@ from prejectory.config.models import (
     TrajectoryBufferExtraction,
     WindowConfig,
     WindowPatch,
-    ZarrOutputConfig,
-    ZarrOutputPatch,
 )
 from prejectory.config.parse import DatasetConfigEntry, ProjectConfig, parse_config
 
@@ -58,8 +56,6 @@ __all__ = [
     "FullMapExtraction",
     "LaneChangeConfig",
     "LaneChangePatch",
-    "MDSOutputConfig",
-    "MDSOutputPatch",
     "MapConfig",
     "MapEdgeTypeRules",
     "MapEdgeTypeRulesPatch",
@@ -68,6 +64,8 @@ __all__ = [
     "NoAssign",
     "OutputConfig",
     "OutputPatch",
+    "PackedOutputConfig",
+    "PackedOutputPatch",
     "PredictionTaskConfig",
     "PreserveNativeAssign",
     "ProjectConfig",
@@ -91,7 +89,5 @@ __all__ = [
     "TrajectoryBufferExtraction",
     "WindowConfig",
     "WindowPatch",
-    "ZarrOutputConfig",
-    "ZarrOutputPatch",
     "parse_config",
 ]

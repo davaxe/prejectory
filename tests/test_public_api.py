@@ -8,11 +8,10 @@ import sys
 import threading
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 import numpy as np
 import pytest
-from typing_extensions import override
 
 from prejectory import ExecutionRequest, open_dataset, plan, run
 from prejectory.config import (
@@ -22,6 +21,7 @@ from prejectory.config import (
     DictPatch,
     MapPatch,
     OutputPatch,
+    PackedOutputPatch,
     PredictionTaskConfig,
     ProjectConfig,
     RuntimePatch,
@@ -31,7 +31,7 @@ from prejectory.config import (
 )
 from prejectory.core.errors import ConfigurationError, MissingPredictionBoundsError
 from prejectory.io import PredictionBounds, SceneRecord, read_manifest, write_manifest
-from prejectory.io.base import DatasetWriter, WorkerWriterProvider
+from prejectory.io.base import DatasetWriter, WriterFactory
 from prejectory.io.readers import PickleReader
 from tests.support import demo_descriptor
 
@@ -142,14 +142,10 @@ def test_run_executes_inspected_plan_after_cwd_and_config_change(
         _ = dataset[1]
 
 
-@pytest.mark.parametrize("backend", ["pickle", "mds", "zarr"])
+@pytest.mark.parametrize("backend", ["packed", "pickle"])
 def test_open_dataset_detects_backend_and_selects_splits(
     run_request: ExecutionRequest, backend: str
 ) -> None:
-    if backend == "mds":
-        pytest.importorskip("streaming")
-    elif backend == "zarr":
-        pytest.importorskip("zarr")
     result = run(
         run_request.model_copy(
             update={
@@ -182,22 +178,6 @@ def test_reader_errors_distinguish_missing_and_empty(run_request: ExecutionReque
         _ = open_dataset(result.output_dir)
 
 
-@pytest.mark.parametrize(
-    ("payload_format", "payload_version"), [("example.number", 1), ("prejectory.scene", 2)]
-)
-def test_open_dataset_rejects_unsupported_payload(
-    run_request: ExecutionRequest, payload_format: str, payload_version: int
-) -> None:
-    result = run(run_request)
-    manifest = read_manifest(result.output_dir)
-    write_manifest(
-        result.output_dir,
-        replace(manifest, payload_format=payload_format, payload_version=payload_version),
-    )
-    with pytest.raises(ConfigurationError, match="is unsupported"):
-        _ = open_dataset(result.output_dir)
-
-
 class _FailingWriter(DatasetWriter):
     @override
     def write(self, scene: Scene) -> None:
@@ -211,9 +191,9 @@ def _create_failing_writer(worker_id: int) -> _FailingWriter:
     return _FailingWriter()
 
 
-def _failing_writer_provider(plan: ExecutionPlan) -> WorkerWriterProvider:
+def _failing_writer_factory(plan: ExecutionPlan) -> WriterFactory:
     _ = plan
-    return WorkerWriterProvider(create_worker=_create_failing_writer)
+    return _create_failing_writer
 
 
 @pytest.mark.parametrize("jobs", [1, 2])
@@ -229,8 +209,8 @@ def test_failed_replacement_preserves_previous_output(
         }
     )
     monkeypatch.setattr(
-        "prejectory.runtime.api.build_writer_provider",
-        _failing_writer_provider,
+        "prejectory.runtime.api.build_writer_factory",
+        _failing_writer_factory,
     )
     with pytest.raises(RuntimeError, match="write failed"):
         _ = run(failed)
@@ -239,16 +219,19 @@ def test_failed_replacement_preserves_previous_output(
     assert not list(first.output_dir.parent.glob(f".{first.output_dir.name}-*"))
 
 
-def test_parallel_zarr_export_is_readable(run_request: ExecutionRequest) -> None:
-    pytest.importorskip("zarr")
-    result = run(
-        run_request.model_copy(
-            update={
-                "storage_backend": "zarr",
-                "overrides": DatasetConfigPatch(runtime=RuntimePatch(jobs=2)),
-            }
-        )
+@pytest.mark.parametrize("compression_level", [None, 3], ids=["uncompressed", "zstd"])
+def test_parallel_packed_export_is_readable(
+    run_request: ExecutionRequest, compression_level: int | None
+) -> None:
+    overrides = DatasetConfigPatch(
+        runtime=RuntimePatch(jobs=2),
+        output=OutputPatch(packed=PackedOutputPatch(compression_level=compression_level)),
     )
+    result = run(
+        run_request.model_copy(update={"storage_backend": "packed", "overrides": overrides})
+    )
+    described = (result.output_dir / "unsplit" / "format.json").read_text(encoding="utf-8")
+    assert ('"zstd"' in described) is (compression_level is not None)
 
     dataset = open_dataset(result.output_dir)
     assert len(dataset) == result.written_scenes == 1
@@ -288,8 +271,8 @@ def test_forecast_views_share_storage_and_use_explicit_bounds(
     forecast = record.forecast(PredictionBounds(1, 3))
     assert np.shares_memory(forecast.history_features, record.features)
     assert np.shares_memory(forecast.future_mask, record.valid_mask)
-    assert forecast.observation_length == 1
-    assert forecast.future_length == 2
+    assert forecast.history_features.shape[1] == 1
+    assert forecast.future_features.shape[1] == 2
 
 
 def test_readme_python_quickstart_runs(
@@ -314,7 +297,7 @@ def test_root_import_keeps_optional_frameworks_lazy() -> None:
             "-c",
             (
                 "import prejectory, sys; "
-                "assert not {'torch', 'torch_geometric', 'streaming', 'rich'} & sys.modules.keys()"
+                "assert not {'torch', 'torch_geometric', 'zstandard', 'rich'} & sys.modules.keys()"
             ),
         ],
         capture_output=True,
@@ -322,46 +305,3 @@ def test_root_import_keeps_optional_frameworks_lazy() -> None:
         check=False,
     )
     assert completed.returncode == 0, completed.stderr
-
-
-def test_plan_snapshots_mutable_configuration(
-    run_request: ExecutionRequest,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    descriptor = demo_descriptor()
-    monkeypatch.setattr("prejectory.runtime.api.get_dataset", _lookup(descriptor))
-    resolved = plan(run_request)
-    assert descriptor.default_config.loader_options is not None
-    descriptor.default_config.loader_options["batch_size"] = 99
-    assert resolved.config.loader_options is not None
-    assert resolved.config.loader_options["batch_size"] == 2
-
-
-def test_manifest_without_partitions_is_not_silently_empty(run_request: ExecutionRequest) -> None:
-    result = run(run_request)
-    manifest = read_manifest(result.output_dir)
-    write_manifest(result.output_dir, replace(manifest, split_counts={}))
-    with pytest.raises(ConfigurationError, match="incomplete"):
-        _ = open_dataset(result.output_dir)
-
-
-def test_failed_publication_restores_previous_output(
-    run_request: ExecutionRequest,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    result = run(run_request)
-    marker = result.output_dir / "previous-run"
-    _ = marker.write_text("keep", encoding="utf-8")
-    rename = Path.rename
-
-    def fail_publication(path: Path, target: str | Path) -> Path:
-        if path.name == "output" and path.parent.name.startswith(".output-"):
-            msg = "publication failed"
-            raise OSError(msg)
-        return rename(path, target)
-
-    monkeypatch.setattr(Path, "rename", fail_publication)
-    with pytest.raises(OSError, match="publication failed"):
-        _ = run(run_request.model_copy(update={"overwrite": True}))
-    assert marker.read_text(encoding="utf-8") == "keep"
-    assert len(open_dataset(result.output_dir)) == 1

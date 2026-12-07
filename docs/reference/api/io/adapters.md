@@ -5,15 +5,11 @@
         
 ## ::: prejectory.io.adapters.TorchSceneDataset
 
-## ::: prejectory.io.adapters.IterableTorchSceneDataset
-
 ## ::: prejectory.io.adapters.TorchSceneRecord
 
 ## ::: prejectory.io.adapters.TorchForecastRecord
 
 ## ::: prejectory.io.adapters.HeteroSceneDataset
-
-## ::: prejectory.io.adapters.IterableHeteroSceneDataset
 
 ## ::: prejectory.io.adapters.collate_hetero_with_time_padding
 

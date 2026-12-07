@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import functools
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import polars as pl
-from typing_extensions import override
 
 from prejectory.core.categories import EdgeType
 from prejectory.processing.maps import (
@@ -38,8 +38,7 @@ class HighDMapProvider(MapProvider):
         if key is None:
             return None
 
-        min_x = scene.frame.select(pl.col("x")).min().item()
-        max_x = scene.frame.select(pl.col("x")).max().item()
+        min_x, max_x = scene.frame.select(pl.col("x").min(), pl.col("x").max().alias("max")).row(0)
         span = max_x - min_x
 
         builder = HighDMapBuilder(
@@ -64,29 +63,28 @@ class HighDMapBuilder(FeatureMapBuilder):
 
     @override
     def iter_features(self) -> Iterable[PathFeature]:
-        data = pl.read_csv(self._meta_file).select(
-            pl.col("upperLaneMarkings").str.split(";").cast(pl.List(pl.Float64)),
-            pl.col("lowerLaneMarkings").str.split(";").cast(pl.List(pl.Float64)),
-        )
+        for lane_markings in _lane_markings(self._meta_file):
+            n_lane_markings = len(lane_markings)
+            for i, y in enumerate(lane_markings):
+                yield PathFeature(
+                    points=((self._start_x, y), (self._end_x, y)),
+                    edge_types=(
+                        EdgeType.ROAD_BORDER
+                        if i == 0 or i == n_lane_markings - 1
+                        else EdgeType.LINE_THIN_DASHED
+                    ),
+                )
 
-        n_lane_markings = len(data["upperLaneMarkings"][0])
-        for i, y in enumerate(data["upperLaneMarkings"][0]):
-            yield PathFeature(
-                points=((self._start_x, y), (self._end_x, y)),
-                edge_types=(
-                    EdgeType.ROAD_BORDER
-                    if i == 0 or i == n_lane_markings - 1
-                    else EdgeType.LINE_THIN_DASHED
-                ),
-            )
 
-        n_lane_markings = len(data["lowerLaneMarkings"][0])
-        for i, y in enumerate(data["lowerLaneMarkings"][0]):
-            yield PathFeature(
-                points=((self._start_x, y), (self._end_x, y)),
-                edge_types=(
-                    EdgeType.ROAD_BORDER
-                    if i == 0 or i == n_lane_markings - 1
-                    else EdgeType.LINE_THIN_DASHED
-                ),
-            )
+@functools.lru_cache(maxsize=64)
+def _lane_markings(meta_file: Path) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """Return the upper and lower lane-marking offsets of one recording.
+
+    Every scene of a recording builds its map from the same meta file, so the
+    file is parsed once per recording rather than once per scene.
+    """
+    data = pl.read_csv(meta_file).select(
+        pl.col("upperLaneMarkings").str.split(";").cast(pl.List(pl.Float64)),
+        pl.col("lowerLaneMarkings").str.split(";").cast(pl.List(pl.Float64)),
+    )
+    return tuple(data["upperLaneMarkings"][0]), tuple(data["lowerLaneMarkings"][0])

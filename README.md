@@ -1,5 +1,8 @@
 <div align="center">
-  <img alt="Prejectory header" src="https://raw.githubusercontent.com/davaxe/prejectory/dev/docs/assets/prejectory-header.png" width="800", style="max-width: 100%; height: auto;">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/davaxe/prejectory/dev/docs/assets/prejectory-header-dark.svg">
+    <img alt="Prejectory header" src="https://raw.githubusercontent.com/davaxe/prejectory/dev/docs/assets/prejectory-header-light.svg" width="700" style="max-width: 100%; height: auto;">
+  </picture>
 
 ______________________________________________________________________
 
@@ -21,11 +24,9 @@ The full guides, reference material, and dataset documentation live on the [docu
 ```bash
 pip install prejectory
 pip install "prejectory[cli]"
-pip install "prejectory[cli,mds]"
-pip install "prejectory[cli,zarr]"
 ```
 
-The base package includes the runtime API and the `pickle` backend. Add `cli` for the command-line interface, `mds` for Mosaic Streaming output, or `zarr` for chunked random-access arrays.
+The base package includes the runtime API and the `packed` and `pickle` backends. Add `cli` for the command-line interface, or `zstd` for compressed packed output on Python before 3.14.
 
 ## CLI Quickstart
 

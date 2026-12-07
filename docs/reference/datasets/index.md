@@ -22,5 +22,5 @@ The supported datasets span several common trajectory-prediction settings:
 
 ## Other information
 
-In addition to this reference, use `prejectory inspect <dataset>` and
-`prejectory split-support <dataset>` to get current information from the code.
+In addition to this reference, use `prejectory inspect <dataset>` to get current information
+from the code, including native split and assignment support.

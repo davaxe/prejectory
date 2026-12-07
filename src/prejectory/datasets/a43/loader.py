@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, override
 
 import polars as pl
-from typing_extensions import override
 
 from prejectory.core.categories import AgentCategory
 from prejectory.core.scene import POSITIONS_VELOCITY_ACCELERATION
 from prejectory.processing.loading.base import SceneLoader
-from prejectory.processing.loading.models import DatasetSource, LoadedSourceFrame
+from prejectory.processing.loading.models import DatasetSource, LoadedSourceFrame, NoLoaderOptions
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -19,7 +18,7 @@ if TYPE_CHECKING:
     from prejectory.core.scene import TrajectorySchema
 
 
-class A43Loader(SceneLoader[Path]):
+class A43Loader(SceneLoader[Path, NoLoaderOptions]):
     """Scene loader for the A43 dataset."""
 
     _dt: ClassVar[float] = 0.1

@@ -39,8 +39,6 @@ from prejectory.core.scene.schema import (
     POSITIONS_YAW,
     TrajectoryField,
     TrajectorySchema,
-    available_trajectory_schema_names,
-    available_trajectory_schemas,
     get_trajectory_schema,
 )
 
@@ -55,7 +53,5 @@ __all__ = [
     "Scene",
     "TrajectoryField",
     "TrajectorySchema",
-    "available_trajectory_schema_names",
-    "available_trajectory_schemas",
     "get_trajectory_schema",
 ]

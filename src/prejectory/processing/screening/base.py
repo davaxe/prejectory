@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, ClassVar, Literal
+from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, override
 
 import polars as pl
 from pydantic import (
@@ -16,14 +16,12 @@ from pydantic import (
     StringConstraints,
     model_validator,
 )
-from typing_extensions import override
 
 from prejectory.core.categories import AgentCategory, AgentCategoryInput, coerce_agent_categories
+from prejectory.processing.columns import AGENT_ID, CATEGORY, FRAME
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-
-    from prejectory.processing.columns import TrajectoryColumns
 
 
 def coerce_frame_set(value: FrameInput) -> frozenset[int]:
@@ -32,11 +30,11 @@ def coerce_frame_set(value: FrameInput) -> frozenset[int]:
     return frozenset(int(item) for item in values)
 
 
-FrameInput = int | Iterable[int]
+type FrameInput = int | Iterable[int]
 """One or more frame indices relative to the start of the scene."""
-FrameSet = Annotated[frozenset[int], Field(min_length=1), BeforeValidator(coerce_frame_set)]
+type FrameSet = Annotated[frozenset[int], Field(min_length=1), BeforeValidator(coerce_frame_set)]
 """Set of frame indices relative to the start of the scene."""
-AgentSet = Annotated[
+type AgentSet = Annotated[
     frozenset[AgentCategory],
     Field(min_length=1),
     BeforeValidator(lambda v: coerce_agent_categories(v, frozenset)),
@@ -120,30 +118,20 @@ class CountRange(ScreeningModel):
 
 @dataclass(slots=True, frozen=True)
 class ScreeningContext:
-    """Shared expressions and column metadata used while evaluating screening logic."""
+    """Shared expressions used while evaluating screening logic on one scene."""
 
-    columns: TrajectoryColumns
-    scene_window: tuple[str, ...]
-    agent_window: tuple[str, ...]
     relative_frame_column: str | None = None
 
-    def over_scene_window(self, expr: pl.Expr) -> pl.Expr:
-        """Apply the scene window to an expression."""
-        if not self.scene_window:
-            return expr
-        return expr.over(self.scene_window)
-
-    def over_agent_window(self, expr: pl.Expr) -> pl.Expr:
-        """Apply the agent window to an expression."""
-        if not self.agent_window:
-            return expr
-        return expr.over(self.agent_window)
+    @staticmethod
+    def over_agent_window(expr: pl.Expr) -> pl.Expr:
+        """Evaluate an expression per agent."""
+        return expr.over(AGENT_ID)
 
     def relative_frame(self) -> pl.Expr:
         """Return the scene-relative frame index expression."""
         if self.relative_frame_column is not None:
             return pl.col(self.relative_frame_column)
-        return pl.col(self.columns.frame) - self.scene_start_frame()
+        return pl.col(FRAME) - self.scene_start_frame()
 
     def scene_length(self) -> pl.Expr:
         """Return the number of frames in the current scene."""
@@ -151,34 +139,34 @@ class ScreeningContext:
 
     def scene_start_frame(self) -> pl.Expr:
         """Return the starting frame of the current scene."""
-        return self.over_scene_window(pl.col(self.columns.frame).min())
+        _ = self
+        return pl.col(FRAME).min()
 
     def scene_end_frame(self) -> pl.Expr:
         """Return the ending frame of the current scene."""
-        return self.over_scene_window(pl.col(self.columns.frame).max())
+        _ = self
+        return pl.col(FRAME).max()
 
     def selector_mask(self, selector: AgentCategorySelector | None) -> pl.Expr:
         """Return a row mask for the given selector."""
         if selector is None:
             return pl.lit(value=True)
 
-        in_scope = pl.col(self.columns.category).is_in(selector.categories)
+        _ = self
+        in_scope = pl.col(CATEGORY).is_in(selector.categories)
         return in_scope if selector.mode == "include" else ~in_scope
 
     def retained_agent_count(self, selector: AgentCategorySelector | None = None) -> pl.Expr:
         """Return the number of retained agents in the current scene."""
-        return self.over_scene_window(
-            pl.col(self.columns.agent_id).filter(self.selector_mask(selector)).n_unique(),
-        )
+        return pl.col(AGENT_ID).filter(self.selector_mask(selector)).n_unique()
 
 
-RuleId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]+$")]
+type RuleId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]+$")]
 
 
 class Rule(ScreeningModel, ABC):
     """Base class shared by all screening rules."""
 
-    enabled: bool = Field(default=True, repr=False)
     rule_id: RuleId | None = Field(default=None, repr=False)
 
     @abstractmethod

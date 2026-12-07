@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Literal, TypeVar
+from typing import TYPE_CHECKING, Annotated, Literal
 
 import typer
 from pydantic import ValidationError
@@ -18,31 +18,29 @@ from prejectory.core.errors import (
     CliError,
     ConfigurationError,
     DatasetNotFoundError,
-    MissingOptionalDependencyError,
     PrejectoryError,
-    SplitError,
+    SplitAssignmentError,
     cli_usage_error,
 )
 from prejectory.io.base import StorageBackend
 from prejectory.runtime.cli.formatting import (
     PLAN_NOTICE,
     build_available_datasets_table,
-    build_dataset_inspect_tables,
+    build_dataset_inspect_table,
     build_processing_summary_table,
-    build_split_support_tables,
 )
 from prejectory.runtime.cli.inputs import config_overrides
 from prejectory.runtime.cli.register import register_custom_datasets
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable
 
     from prejectory.runtime.types import ExecutionPlan
 
 
 app: typer.Typer = typer.Typer(help="Trajectory data processing toolkit.", no_args_is_help=True)
-_T = TypeVar("_T")
 
+# Typer currently requires direct typing objects rather than PEP 695 alias objects.
 ReadStrategy = Literal["all", "native"]
 AssignStrategy = Literal["none", "preserve-native", "scene", "source", "time", "shuffled-time"]
 
@@ -226,7 +224,7 @@ def process(
     include_map: IncludeMap = None,
 ) -> None:
     """[bold]Process a specified dataset[/bold]."""
-    from prejectory.runtime.api import execute_plan
+    from prejectory.runtime.api import run
 
     plan = _run_cli_action(
         lambda: _resolve_cli_plan(
@@ -254,13 +252,15 @@ def process(
     if plan_mode:
         rprint(PLAN_NOTICE)
         rprint(build_processing_summary_table(plan))
+        rprint("\n[bold]Resolved Config:[/bold]")
+        rprint(plan.config)
         return
 
     if not force:
         rprint("\n", build_processing_summary_table(plan))
         _ = typer.confirm("Proceed with this processing plan?", abort=True)
 
-    _ = _run_cli_action(lambda: execute_plan(plan, show_progress=progress))
+    _ = _run_cli_action(lambda: run(plan, show_progress=progress))
 
 
 @app.command()
@@ -285,55 +285,7 @@ def inspect(dataset: DatasetName) -> None:
     from prejectory.datasets.registry import get_dataset
 
     descriptor = _run_cli_action(lambda: get_dataset(dataset))
-    _print_tables(build_dataset_inspect_tables(descriptor))
-
-
-@app.command()
-def show_config(
-    dataset: DatasetName,
-    read: Read = None,
-    read_split: ReadSplit = None,
-    assign: Assign = None,
-    config: Config = None,
-    jobs: Jobs = None,
-    storage_backend: StorageBackendOption = StorageBackend.PICKLE.value,
-    trajectory_schema: TrajectorySchema = None,
-    ratio: SplitRatio = None,
-    gap: SplitGap = None,
-    segments: SplitSegments = None,
-    include_map: IncludeMap = None,
-) -> None:
-    """[bold]Show the resolved configuration for a specified dataset[/bold]."""
-    plan = _run_cli_action(
-        lambda: _resolve_cli_plan(
-            dataset=dataset,
-            input_dir=Path(),
-            output_dir=Path.cwd().parent / "__prejectory_config_output__",
-            storage_backend=storage_backend,
-            config=config,
-            read=read,
-            read_split=read_split,
-            assign=assign,
-            jobs=jobs,
-            trajectory_schema=trajectory_schema,
-            ratio=ratio,
-            gap=gap,
-            segments=segments,
-            include_map=include_map,
-            input_dir_exists=False,
-        ),
-    )
-    rprint("\n[bold]Resolved Config:[/bold]")
-    rprint(plan.config)
-
-
-@app.command()
-def split_support(dataset: DatasetName) -> None:
-    """[bold]Show the split support for a specified dataset[/bold]."""
-    from prejectory.datasets.registry import get_dataset
-
-    descriptor = _run_cli_action(lambda: get_dataset(dataset))
-    _print_tables(build_split_support_tables(descriptor))
+    rprint("\n", build_dataset_inspect_table(descriptor))
 
 
 def main() -> None:
@@ -345,12 +297,7 @@ def main() -> None:
         raise SystemExit(exc.exit_code) from None
 
 
-def _print_tables(tables: Iterable[object]) -> None:
-    for index, table in enumerate(tables):
-        rprint("\n", table) if index == 0 else rprint(table)
-
-
-def _run_cli_action(action: Callable[[], _T]) -> _T:
+def _run_cli_action[T](action: Callable[[], T]) -> T:
     try:
         return action()
     except CliError:
@@ -359,10 +306,8 @@ def _run_cli_action(action: Callable[[], _T]) -> _T:
         raise _file_error(exc) from exc
     except ValidationError as exc:
         raise cli_usage_error(_format_validation_error(exc)) from exc
-    except (ConfigurationError, DatasetNotFoundError, SplitError) as exc:
+    except (ConfigurationError, DatasetNotFoundError, SplitAssignmentError) as exc:
         raise cli_usage_error(str(exc)) from exc
-    except MissingOptionalDependencyError as exc:
-        raise CliError(str(exc)) from exc
     except PrejectoryError as exc:
         raise CliError(str(exc)) from exc
 
@@ -402,9 +347,10 @@ def _resolve_cli_plan(
     overwrite: bool = False,
     input_dir_exists: bool = True,
 ) -> ExecutionPlan:
-    from prejectory.runtime import ExecutionRequest, resolve_request
+    from prejectory.runtime import ExecutionRequest
+    from prejectory.runtime import plan as resolve_plan
 
-    return resolve_request(
+    return resolve_plan(
         ExecutionRequest(
             dataset=dataset,
             input_dir=input_dir,

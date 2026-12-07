@@ -1,3 +1,7 @@
+# ty: ignore[invalid-assignment, invalid-explicit-return]
+# Work around lost constrained DataFrameT relationships in ty.
+# https://github.com/astral-sh/ty/issues/688
+
 """Block-oriented transforms used for temporal split assignment."""
 
 from __future__ import annotations
@@ -10,26 +14,20 @@ import polars as pl
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from prejectory.core.typing import DataFrameT
 
-
-def cumulative_blocks(
+def cumulative_blocks[DataFrameT: (pl.DataFrame, pl.LazyFrame)](
     data: DataFrameT,
     weights: Sequence[float],
     *,
     time_column: str = "frame",
-    group_by: Sequence[str] | None = None,
     gap: int = 0,
-    remove_gap: bool = True,
-    offset_time_column: bool = True,
     partition_column: str = "block",
 ) -> DataFrameT:
     """Assign contiguous temporal partitions to a DataFrame.
 
-    The parameters `remove_gap` and `offset_time_column` are by default set to
-    `True` (as this is the common use case) but can be disabled if the
-    original time column and/or the rows in the gap are needed for downstream
-    tasks.
+    Rows that fall into a gap are removed and the time column is offset to
+    start from zero inside each partition. If the gaps leave no usable frames,
+    every row falls into a gap and the result is empty.
 
     Parameters
     ----------
@@ -40,17 +38,8 @@ def cumulative_blocks(
         determined by the length of this sequence.
     time_column : str, optional
         Name of the time column used for temporal partitioning.
-    group_by : str or Sequence[str] or None, optional
-        Column name(s) used to partition each group independently.
     gap : int, optional
         Number of excluded timesteps inserted between adjacent partitions.
-    remove_gap : bool, optional
-        Whether to remove rows that fall into the excluded gap. Default is
-        True.
-    offset_time_column : bool, optional
-        Whether to offset the time column to start from zero inside each
-        partition.
-        Default is True.
     partition_column : str, optional
         Name of the output partition-id column.
 
@@ -58,8 +47,8 @@ def cumulative_blocks(
     -------
     DataFrameT
         DataFrame with an additional partition-id column indicating the assigned
-        partition for each row. If `offset_time_column` is True, the time
-        column is offset to start from zero inside each partition.
+        partition for each row, and the time column offset to start from zero
+        inside each partition.
 
     Examples
     --------
@@ -83,28 +72,12 @@ def cumulative_blocks(
     │ 2     ┆ 2        ┆ 23    ┆ 1     │
     └───────┴──────────┴───────┴───────┘
     """
-    groups = list(group_by) if group_by is not None else []
     weight_sum: float = sum(weights)
     weights_n: list[float] = [w / weight_sum for w in weights]
 
     min_t: pl.Expr = pl.col(time_column).min()
     max_t: pl.Expr = pl.col(time_column).max()
-    if groups:
-        min_t = min_t.over(groups)
-        max_t = max_t.over(groups)
-
-    n: pl.Expr = max_t - min_t + 1
-    n_gaps = max(0, len(weights) - 1)
-    total_gap = n_gaps * gap
-    usable = n - total_gap
-    if isinstance(data, pl.DataFrame):
-        usable_min = int(data.select(usable.min()).item())
-        if usable_min <= 0:
-            msg = (
-                "The requested block split leaves no usable frames. "
-                "Reduce the gap or number of blocks."
-            )
-            raise ValueError(msg)
+    usable = max_t - min_t + 1 - max(0, len(weights) - 1) * gap
     s: float = 0.0
     cuts: list[pl.Expr] = [pl.lit(0.0)]
     for w in weights_n:
@@ -125,32 +98,29 @@ def cumulative_blocks(
         pl.when(in_partition).then(partition).otherwise(None).alias(partition_column),
     )
 
-    if offset_time_column:
-        start_expr = pl.coalesce(*[
-            pl.when(pl.col(partition_column) == i).then(start) for i, start in enumerate(starts)
-        ])
-        data = data.with_columns(
-            (pl.col(time_column) - min_t - start_expr).cast(pl.Int64).alias(time_column),
-        )
+    start_expr = pl.coalesce(*[
+        pl.when(pl.col(partition_column) == i).then(start) for i, start in enumerate(starts)
+    ])
+    data = data.with_columns(
+        (pl.col(time_column) - min_t - start_expr).cast(pl.Int64).alias(time_column),
+    )
 
-    if remove_gap and gap > 0:
+    if gap > 0:
         data = data.filter(pl.col(partition_column).is_not_null())
 
     return data
 
 
-def shuffled_blocks(
+def shuffled_blocks[DataFrameT: (pl.DataFrame, pl.LazyFrame)](
     data: DataFrameT,
     weights: Sequence[float],
     n_segments: int,
     *,
     time_column: str = "frame",
-    group_by: Sequence[str] | None = None,
     gap: int = 0,
     seed: int | None = None,
     assignment_column: str = "block",
     segment_column: str = "unit",
-    offset_time_column: bool = True,
 ) -> DataFrameT:
     """Assign shuffled split labels to contiguous temporal segments.
 
@@ -169,8 +139,6 @@ def shuffled_blocks(
         into split assignments.
     time_column : str, optional
         Name of the time column used for temporal partitioning.
-    group_by : str or Sequence[str] or None, optional
-        Column name(s) used to partition each group independently.
     gap : int, optional
         Number of excluded timesteps inserted between adjacent segments.
     seed : int or None, optional
@@ -179,9 +147,6 @@ def shuffled_blocks(
         Name of the output assignment column.
     segment_column : str, optional
         Name of the intermediate contiguous segment-id column.
-    offset_time_column : bool, optional
-        Whether to offset the time column to start from zero inside each
-        segment.
 
     Returns
     -------
@@ -196,73 +161,43 @@ def shuffled_blocks(
         data,
         weights=[1.0] * n_segments,
         time_column=time_column,
-        group_by=group_by,
         gap=gap,
         partition_column=segment_column,
-        offset_time_column=offset_time_column,
     )
     return _assign_weighted_groups(
         data_segments,
         group_column=segment_column,
         weights=weights,
-        group_by=group_by,
         out_col=assignment_column,
         seed=seed,
     )
 
 
-def _assign_weighted_groups(
+def _assign_weighted_groups[DataFrameT: (pl.DataFrame, pl.LazyFrame)](
     data: DataFrameT,
     group_column: str,
     weights: Sequence[float],
     *,
-    group_by: Sequence[str] | None = None,
-    out_col: str = "new_group",
+    out_col: str,
     seed: int | None = None,
 ) -> DataFrameT:
-    groups_by = list(group_by) if group_by is not None else []
     hash_seed = seed if seed is not None else random.randint(0, 2**64 - 1)  # ruff: ignore[suspicious-non-cryptographic-random-usage]
-    key_columns = [*groups_by, group_column]
-    assignment_column = out_col if out_col != group_column else "_assigned_group"
-    unique_groups = data.select(*key_columns).unique()
+    unique_groups = data.select(group_column).unique()
     if isinstance(unique_groups, pl.LazyFrame):
-        # We have to know the number of unique groups to allocate the counts, so
-        # we need to collect here.
+        # The number of unique groups is needed to allocate the counts.
         unique_groups = unique_groups.collect()
 
     shuffled_groups = unique_groups.with_columns(
-        pl
-        .struct(*[pl.col(name) for name in key_columns])
-        .hash(seed=hash_seed)
-        .alias("_shuffle_key"),
+        pl.struct(pl.col(group_column)).hash(seed=hash_seed).alias("_shuffle_key"),
+    ).sort("_shuffle_key")
+    counts = _allocate_group_counts(shuffled_groups.height, weights)
+    values = [group for group, count in enumerate(counts) for _ in range(count)]
+    assignments = shuffled_groups.select(group_column).with_columns(
+        pl.Series(name=out_col, values=values),
     )
-    shuffled_groups = shuffled_groups.sort(
-        [*groups_by, "_shuffle_key"] if groups_by else "_shuffle_key",
-    )
-    assignment_frames: list[pl.DataFrame] = []
-    grouped_frames = (
-        shuffled_groups.partition_by(groups_by, maintain_order=True, as_dict=False)
-        if groups_by
-        else [shuffled_groups]
-    )
-    for frame in grouped_frames:
-        counts = _allocate_group_counts(frame.height, weights)
-        values = [group for group, count in enumerate(counts) for _ in range(count)]
-        assignment_frames.append(
-            frame.with_columns(pl.Series(name=assignment_column, values=values)),
-        )
-
-    assignments = pl.concat(assignment_frames).select(*key_columns, assignment_column)
     if isinstance(data, pl.LazyFrame):
-        result = data.join(assignments.lazy(), on=key_columns, how="left")
-    else:
-        result = data.join(assignments, on=key_columns, how="left")
-
-    if assignment_column != out_col:
-        result = result.with_columns(pl.col(assignment_column).alias(out_col)).drop(
-            assignment_column,
-        )
-    return result
+        return data.join(assignments.lazy(), on=group_column, how="left")
+    return data.join(assignments, on=group_column, how="left")
 
 
 def _allocate_group_counts(total_items: int, weights: Sequence[float]) -> list[int]:

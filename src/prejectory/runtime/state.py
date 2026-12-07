@@ -3,18 +3,18 @@
 
 from __future__ import annotations
 
-import multiprocessing as mp
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal
+from enum import IntEnum, auto
+from typing import TYPE_CHECKING, Any, Literal
 
 from typing_extensions import TypedDict
 
-from prejectory.core.categories import DatasetSplit
-
 if TYPE_CHECKING:
+    from collections.abc import Generator, MutableSequence
     from multiprocessing.context import BaseContext
-    from multiprocessing.sharedctypes import Synchronized
-    from multiprocessing.synchronize import Event
+
+    from prejectory.core.categories import DatasetSplit
 
 
 class SplitCounts(TypedDict, total=True):
@@ -24,6 +24,7 @@ class SplitCounts(TypedDict, total=True):
     test: int
 
 
+# Keep a direct Literal: ty rejects PEP 695 aliases as writable TypedDict keys.
 SplitKey = Literal["unsplit", "train", "val", "test"]
 
 
@@ -36,7 +37,7 @@ def split_key(split: DatasetSplit | None) -> SplitKey:
     """Return the split-count key for a split assignment."""
     if split is None:
         return "unsplit"
-    return split.value  # type: ignore[return-value]
+    return split.value
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,58 +98,65 @@ class Progress:
         return self.stats.screening
 
 
+class _Counter(IntEnum):
+    SOURCES = 0
+    CANDIDATES = auto()
+    SCREENING_PASSED = auto()
+    SCREENING_REJECTED = auto()
+    SELECTED = auto()
+    WRITTEN = auto()
+    CLEANUP_ROWS_TOTAL = auto()
+    CLEANUP_ROWS_REMOVED = auto()
+    CLEANUP_AGENTS_TOTAL = auto()
+    CLEANUP_AGENTS_REMOVED = auto()
+    UNSPLIT = auto()
+    TRAIN = auto()
+    VAL = auto()
+    TEST = auto()
+    ACTIVE_WORKERS = auto()
+    WORKER_IDS = auto()
+
+
+_SPLIT_COUNTERS: dict[SplitKey, _Counter] = {
+    "unsplit": _Counter.UNSPLIT,
+    "train": _Counter.TRAIN,
+    "val": _Counter.VAL,
+    "test": _Counter.TEST,
+}
+
+
 @dataclass(slots=True)
 class ProgressState:
-    """Multiprocessing-safe mutable progress state.
+    """Mutable run counters, local to one process or shared between processes.
 
-    This class owns shared progress mutation. Executors should expose immutable
-    `Progress` snapshots instead of reading counters directly.
+    Create with `local()` for sequential runs or `shared()` for worker pools;
+    the shared variant stores counters in one lock-protected 64-bit array.
+    Executors expose immutable `Progress` snapshots instead of raw counters.
     """
 
-    active_workers: Synchronized[int]
-    source_counter: Synchronized[int]
-    candidate_scene_counter: Synchronized[int]
-    screening_passed_counter: Synchronized[int]
-    screening_rejected_counter: Synchronized[int]
-    selected_scene_counter: Synchronized[int]
-    written_scene_counter: Synchronized[int]
-    cleanup_rows_total_counter: Synchronized[int]
-    cleanup_rows_removed_counter: Synchronized[int]
-    cleanup_agents_total_counter: Synchronized[int]
-    cleanup_agents_removed_counter: Synchronized[int]
-    unsplit_counter: Synchronized[int]
-    train_counter: Synchronized[int]
-    val_counter: Synchronized[int]
-    test_counter: Synchronized[int]
-    update_event: Event
+    values: Any
+    """A plain list of counters, or a lock-protected shared `multiprocessing` array."""
 
     @classmethod
-    def create(cls, mp_context: BaseContext | None = None) -> ProgressState:
-        ctx = mp_context or mp.get_context()
-        return cls(
-            active_workers=ctx.Value("i", 0),
-            source_counter=ctx.Value("i", 0),
-            candidate_scene_counter=ctx.Value("i", 0),
-            screening_passed_counter=ctx.Value("i", 0),
-            screening_rejected_counter=ctx.Value("i", 0),
-            selected_scene_counter=ctx.Value("i", 0),
-            written_scene_counter=ctx.Value("i", 0),
-            cleanup_rows_total_counter=ctx.Value("i", 0),
-            cleanup_rows_removed_counter=ctx.Value("i", 0),
-            cleanup_agents_total_counter=ctx.Value("i", 0),
-            cleanup_agents_removed_counter=ctx.Value("i", 0),
-            unsplit_counter=ctx.Value("i", 0),
-            train_counter=ctx.Value("i", 0),
-            val_counter=ctx.Value("i", 0),
-            test_counter=ctx.Value("i", 0),
-            update_event=ctx.Event(),
-        )
+    def local(cls) -> ProgressState:
+        return cls([0] * len(_Counter))
 
-    def reset(self) -> None:
-        """Reset all progress counters and clear the update event."""
-        for counter in self._counters():
-            _set_counter(counter, 0)
-        self.update_event.clear()
+    @classmethod
+    def shared(cls, ctx: BaseContext) -> ProgressState:
+        return cls(ctx.Array("q", len(_Counter)))
+
+    @contextmanager
+    def _counters(self) -> Generator[MutableSequence[int], None, None]:
+        if isinstance(self.values, list):
+            yield self.values
+            return
+        with self.values.get_lock():
+            yield self.values.get_obj()
+
+    def _add(self, *updates: tuple[_Counter, int]) -> None:
+        with self._counters() as values:
+            for counter, amount in updates:
+                values[counter] += amount
 
     def snapshot(
         self,
@@ -157,67 +165,48 @@ class ProgressState:
         total_sources: int | None,
         scene_limit: int | None,
         screening_enabled: bool,
+        active_workers: int | None = None,
     ) -> Progress:
         """Return an immutable point-in-time progress snapshot."""
+        with self._counters() as values:
+            v = list(values)
         return Progress(
             running=running,
             total_sources=total_sources,
             scene_limit=scene_limit,
-            active_workers=self.active_workers.value,
-            stats=self.execution_stats(screening_enabled=screening_enabled),
-        )
-
-    def execution_stats(self, *, screening_enabled: bool) -> ExecutionStats:
-        """Return an immutable snapshot of shared execution counters."""
-        return ExecutionStats(
-            processed_sources=self.source_counter.value,
-            candidate_scenes=self.candidate_scene_counter.value,
-            written_scenes=self.written_scene_counter.value,
-            split_counts=self.split_counts(),
-            cleanup=CleanupProgress(
-                rows_total=self.cleanup_rows_total_counter.value,
-                rows_removed=self.cleanup_rows_removed_counter.value,
-                agents_total=self.cleanup_agents_total_counter.value,
-                agents_removed=self.cleanup_agents_removed_counter.value,
-            ),
-            screening=ScreeningProgress(
-                enabled=screening_enabled,
-                passed=self.screening_passed_counter.value,
-                rejected=self.screening_rejected_counter.value,
+            active_workers=v[_Counter.ACTIVE_WORKERS] if active_workers is None else active_workers,
+            stats=ExecutionStats(
+                processed_sources=v[_Counter.SOURCES],
+                candidate_scenes=v[_Counter.CANDIDATES],
+                written_scenes=v[_Counter.WRITTEN],
+                split_counts={
+                    "unsplit": v[_Counter.UNSPLIT],
+                    "train": v[_Counter.TRAIN],
+                    "val": v[_Counter.VAL],
+                    "test": v[_Counter.TEST],
+                },
+                cleanup=CleanupProgress(
+                    rows_total=v[_Counter.CLEANUP_ROWS_TOTAL],
+                    rows_removed=v[_Counter.CLEANUP_ROWS_REMOVED],
+                    agents_total=v[_Counter.CLEANUP_AGENTS_TOTAL],
+                    agents_removed=v[_Counter.CLEANUP_AGENTS_REMOVED],
+                ),
+                screening=ScreeningProgress(
+                    enabled=screening_enabled,
+                    passed=v[_Counter.SCREENING_PASSED],
+                    rejected=v[_Counter.SCREENING_REJECTED],
+                ),
             ),
         )
 
     def record_processed_source(self) -> None:
-        """Record that one source has finished processing."""
-        self._increment_and_notify(self.source_counter)
+        self._add((_Counter.SOURCES, 1))
 
     def record_candidate_scene(self) -> None:
-        """Record one generated candidate scene."""
-        self._increment_and_notify(self.candidate_scene_counter)
+        self._add((_Counter.CANDIDATES, 1))
 
     def record_screening_result(self, *, passed: bool) -> None:
-        """Record one screening decision."""
-        if passed:
-            self._increment_and_notify(self.screening_passed_counter)
-        else:
-            self._increment_and_notify(self.screening_rejected_counter)
-
-    def claim_selected_scene(self, limit: int | None = None) -> int | None:
-        """Claim the next selected scene number, respecting the optional limit."""
-        with self.selected_scene_counter.get_lock():
-            if limit is not None and self.selected_scene_counter.value >= limit:
-                return None
-            scene_number = self.selected_scene_counter.value
-            self.selected_scene_counter.value += 1
-        self.update_event.set()
-        return scene_number
-
-    def selected_scene_limit_reached(self, limit: int | None = None) -> bool:
-        """Return whether the selected-scene counter has reached `limit`."""
-        if limit is None:
-            return False
-        with self.selected_scene_counter.get_lock():
-            return self.selected_scene_counter.value >= limit
+        self._add((_Counter.SCREENING_PASSED if passed else _Counter.SCREENING_REJECTED, 1))
 
     def record_cleanup(
         self,
@@ -227,112 +216,37 @@ class ProgressState:
         agents_total: int,
         agents_removed: int,
     ) -> None:
-        """Record cleanup row/agent totals for one candidate scene."""
-        for counter, amount in (
-            (self.cleanup_rows_total_counter, rows_total),
-            (self.cleanup_rows_removed_counter, rows_removed),
-            (self.cleanup_agents_total_counter, agents_total),
-            (self.cleanup_agents_removed_counter, agents_removed),
-        ):
-            _add_counter(counter, amount)
-        self.update_event.set()
+        self._add(
+            (_Counter.CLEANUP_ROWS_TOTAL, rows_total),
+            (_Counter.CLEANUP_ROWS_REMOVED, rows_removed),
+            (_Counter.CLEANUP_AGENTS_TOTAL, agents_total),
+            (_Counter.CLEANUP_AGENTS_REMOVED, agents_removed),
+        )
+
+    def claim_selected_scene(self, limit: int | None) -> int | None:
+        """Claim the next selected scene number, respecting the optional limit."""
+        with self._counters() as values:
+            scene_number = values[_Counter.SELECTED]
+            if limit is not None and scene_number >= limit:
+                return None
+            values[_Counter.SELECTED] = scene_number + 1
+        return scene_number
+
+    def selected_scene_limit_reached(self, limit: int | None) -> bool:
+        if limit is None:
+            return False
+        with self._counters() as values:
+            return values[_Counter.SELECTED] >= limit
 
     def record_written_scene(self, split: DatasetSplit | None) -> None:
-        """Record one successfully committed scene and its output split."""
-        _add_counter(self.written_scene_counter, 1)
-        _add_counter(self._split_counter(split), 1)
-        self.update_event.set()
+        self._add((_Counter.WRITTEN, 1), (_SPLIT_COUNTERS[split_key(split)], 1))
 
-    def split_counts(self) -> SplitCounts:
-        """Return current output split counts."""
-        return {
-            "unsplit": self.unsplit_counter.value,
-            "train": self.train_counter.value,
-            "val": self.val_counter.value,
-            "test": self.test_counter.value,
-        }
-
-    def worker_started(self) -> None:
-        """Record one active worker process."""
-        self._increment_and_notify(self.active_workers)
+    def worker_started(self) -> int:
+        """Record one active worker process and return its 1-based identifier."""
+        with self._counters() as values:
+            values[_Counter.ACTIVE_WORKERS] += 1
+            values[_Counter.WORKER_IDS] += 1
+            return values[_Counter.WORKER_IDS]
 
     def worker_stopped(self) -> None:
-        """Record one worker process stopping."""
-        _add_counter(self.active_workers, -1)
-        self.update_event.set()
-
-    def _counters(self) -> tuple[Synchronized[int], ...]:
-        return (
-            self.active_workers,
-            self.source_counter,
-            self.candidate_scene_counter,
-            self.screening_passed_counter,
-            self.screening_rejected_counter,
-            self.selected_scene_counter,
-            self.written_scene_counter,
-            self.cleanup_rows_total_counter,
-            self.cleanup_rows_removed_counter,
-            self.cleanup_agents_total_counter,
-            self.cleanup_agents_removed_counter,
-            self.unsplit_counter,
-            self.train_counter,
-            self.val_counter,
-            self.test_counter,
-        )
-
-    def _split_counter(self, split: DatasetSplit | None) -> Synchronized[int]:
-        match split:
-            case None:
-                return self.unsplit_counter
-            case DatasetSplit.TRAIN:
-                return self.train_counter
-            case DatasetSplit.VAL:
-                return self.val_counter
-            case DatasetSplit.TEST:
-                return self.test_counter
-
-    def _increment_and_notify(self, counter: Synchronized[int]) -> None:
-        _add_counter(counter, 1)
-        self.update_event.set()
-
-
-@dataclass(slots=True)
-class SharedResources:
-    """Shared state passed to runtime worker processes."""
-
-    progress: ProgressState
-    next_worker_id: Synchronized[int]
-    scene_limit: int | None = None
-
-    @classmethod
-    def create(
-        cls,
-        *,
-        scene_limit: int | None = None,
-        mp_context: BaseContext | None = None,
-    ) -> SharedResources:
-        ctx = mp_context or mp.get_context()
-        return cls(
-            progress=ProgressState.create(ctx),
-            next_worker_id=ctx.Value("i", 0),
-            scene_limit=scene_limit,
-        )
-
-    def reset(self) -> None:
-        _set_counter(self.next_worker_id, 0)
-        self.progress.reset()
-
-    def next_worker(self) -> int:
-        """Allocate the next worker identifier."""
-        _add_counter(self.next_worker_id, 1)
-        return self.next_worker_id.value
-
-
-def _set_counter(counter: Synchronized[int], value: int) -> None:
-    with counter.get_lock():
-        counter.value = value
-
-
-def _add_counter(counter: Synchronized[int], amount: int) -> None:
-    with counter.get_lock():
-        counter.value += amount
+        self._add((_Counter.ACTIVE_WORKERS, -1))

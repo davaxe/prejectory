@@ -212,9 +212,17 @@ def _resolve_named_task(
             "descriptor's `named_tasks` mapping."
         )
         raise ConfigurationError(msg)
+    task = lookup_named_task(dataset, name, named_tasks)
+    return DatasetConfig.model_validate(config.model_dump(mode="python") | {"task": task})
+
+
+def lookup_named_task(
+    dataset: str, name: str, named_tasks: Mapping[str, PredictionTaskConfig]
+) -> PredictionTaskConfig:
+    """Return a descriptor-owned task by name, or raise listing the available names."""
     task = named_tasks.get(name)
     if task is None:
         available = ", ".join((*sorted(named_tasks), "none"))
         msg = f"Unknown task '{name}' for dataset {dataset}. Available tasks: {available}."
         raise ConfigurationError(msg)
-    return DatasetConfig.model_validate(config.model_dump(mode="python") | {"task": task})
+    return task

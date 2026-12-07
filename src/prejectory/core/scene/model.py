@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, override
 
 import polars as pl
-from typing_extensions import override
 
 from prejectory.core.errors import TrajectorySchemaError
 from prejectory.core.maps import MapGraph
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from prejectory.core.categories import DatasetSplit
 
 
-MapResolver = Callable[["Scene"], MapGraph | None]
+type MapResolver = Callable[[Scene], MapGraph | None]
 """Callable signature used to materialize a scene's map graph lazily.
 
 Resolvers are attached to [`Scene`][prejectory.core.scene.Scene] instances so
@@ -72,17 +72,13 @@ class Scene:
         split_assignment: DatasetSplit | None = None,
         dataset: str | None = None,
         passed_agent_ids: frozenset[int] | None = None,
-        cast_schema: bool = True,
         ego_agent_id: int | None = None,
     ) -> Scene:
-        """Create a scene with optional schema casting.
+        """Create a scene, casting the frame to the schema's physical dtypes.
 
-        Parameters reflect the fields of `Scene` but with an additional
-        `cast_schema` flag that controls whether the input frame should be cast
-        to match the expected physical schema of the provided trajectory schema.
-        This allows loaders to provide frames that may have compatible but not
-        exactly matching schemas, while ensuring that the resulting `Scene`
-        instance adheres to the expected schema for downstream processing.
+        Parameters reflect the fields of `Scene`. Loaders may provide frames
+        with compatible but not exactly matching dtypes; the frame is cast to
+        the physical schema of `schema` before validation.
 
         Parameters
         ----------
@@ -111,15 +107,11 @@ class Scene:
         passed_agent_ids : frozenset of int or None, optional
             Optional set of agents that passed screening and should be explictly
             added to the scene metadata.
-        cast_schema : bool, optional
-            Whether to cast the input frame to match the expected physical
-            schema or to assume it already matches. Default is `True`.
         ego_agent_id : int or None, optional
             Optional ID of the ego vehicle in this scene, if applicable.
 
         """
-        if cast_schema:
-            frame = _cast_to_schema(frame, schema.physical)
+        frame = _cast_to_schema(frame, schema.physical)
 
         return cls(
             frame=frame,
@@ -164,11 +156,21 @@ class Scene:
         if self.schema == schema and _matches_physical_schema(self.frame.schema, schema.physical):
             return self
 
-        return convert_scene(self, schema)
-
-    def with_split_assignment(self, split_assignment: DatasetSplit | None) -> Scene:
-        """Return a copy with the given split assignment."""
-        return replace(self, split_assignment=split_assignment)
+        frame = _convert_frame(
+            self.frame,
+            source=self.schema,
+            target=schema,
+            sample_time=self.sample_time,
+        )
+        if not _matches_physical_schema(frame.schema, schema.physical):
+            msg = _get_schema_mismatch_message(
+                actual=frame.schema, expected=schema.physical, schema_name=schema.name
+            )
+            raise TrajectorySchemaError(msg)
+        # Conversion reorders rows and adds derived columns but keeps the
+        # validated columns' values and dtypes, so the frame checks in
+        # `__post_init__` would only repeat themselves.
+        return _replace_unvalidated(self, frame=frame, schema=schema)
 
     @override
     def __repr__(self) -> str:
@@ -186,18 +188,12 @@ class Scene:
         )
 
 
-def convert_scene(scene: Scene, target: TrajectorySchema = CANONICAL) -> Scene:
-    """Convert a scene to the requested schema."""
-    return replace(
-        scene,
-        frame=_convert_frame(
-            scene.frame,
-            source=scene.schema,
-            target=target,
-            sample_time=scene.sample_time,
-        ),
-        schema=target,
-    )
+def _replace_unvalidated(scene: Scene, **changes: object) -> Scene:
+    """Return a copy of `scene` with `changes`, skipping the `__post_init__` checks."""
+    updated = copy.copy(scene)
+    for name, value in changes.items():
+        object.__setattr__(updated, name, value)  # ruff: ignore[unnecessary-dunder-call] - frozen dataclass
+    return updated
 
 
 def derived_trajectory_fields(
@@ -295,24 +291,26 @@ def _validate_scene_frame(data: pl.DataFrame, *, horizon_frames: int) -> None:
         raise ValueError(msg)
 
     required = ("frame", "id", "x", "y", "agent_category")
-    null_counts = data.select([pl.col(column).is_null().any().alias(column) for column in required])
-    if any(bool(value) for value in null_counts.row(0)):
-        msg = "Scene frame contains null values in required trajectory columns."
-        raise ValueError(msg)
-
-    if not data.select(pl.col("x").is_finite().all() & pl.col("y").is_finite().all()).item():
-        msg = "Scene positions must contain only finite values."
-        raise ValueError(msg)
-
-    duplicates = data.select(pl.struct("id", "frame").is_duplicated().any()).item()
-    if duplicates:
-        msg = "Scene frame contains duplicate observations for an agent and frame."
-        raise ValueError(msg)
-
-    frame_min, frame_max = data.select(
+    # One query for every check; the checks then fail in the order listed.
+    has_nulls, all_finite, has_duplicates, frame_min, frame_max = data.select(
+        pl.any_horizontal([pl.col(column).is_null().any() for column in required]).alias("nulls"),
+        (pl.col("x").is_finite().all() & pl.col("y").is_finite().all()).alias("finite"),
+        pl.struct("id", "frame").is_duplicated().any().alias("duplicates"),
         pl.col("frame").min().alias("frame_min"),
         pl.col("frame").max().alias("frame_max"),
     ).row(0)
+    if has_nulls:
+        msg = "Scene frame contains null values in required trajectory columns."
+        raise ValueError(msg)
+
+    if not all_finite:
+        msg = "Scene positions must contain only finite values."
+        raise ValueError(msg)
+
+    if has_duplicates:
+        msg = "Scene frame contains duplicate observations for an agent and frame."
+        raise ValueError(msg)
+
     if int(frame_max) - int(frame_min) >= horizon_frames:
         msg = (
             "Scene frame span exceeds the declared horizon: "

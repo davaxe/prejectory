@@ -4,12 +4,9 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import TYPE_CHECKING, Generic, Self, cast
+from typing import TYPE_CHECKING, cast
 
-from typing_extensions import TypeVar
-
-from prejectory.core.typing import SourceT
-from prejectory.processing.loading.models import LoaderOptionsModel, NoLoaderOptions
+from prejectory.processing.loading.models import LoaderOptionsModel
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -22,10 +19,7 @@ if TYPE_CHECKING:
     from prejectory.processing.models import LoaderPlan, ReadSelection
 
 
-_LoaderOptionsT = TypeVar("_LoaderOptionsT", bound=LoaderOptionsModel, default=NoLoaderOptions)
-
-
-class SceneLoader(ABC, Generic[SourceT, _LoaderOptionsT]):
+class SceneLoader[SourceT, LoaderOptionsT: LoaderOptionsModel](ABC):
     """Base class for turning raw dataset sources into canonical trajectory frames.
 
     Parameters
@@ -43,9 +37,9 @@ class SceneLoader(ABC, Generic[SourceT, _LoaderOptionsT]):
     -----
     - `SourceT` is the type of the raw DatasetSource data used by this loader, such as
       a file path or database query.
-    - `_LoaderOptionsT` is the type of the dataset-specific options for this
-      loader, which must be a subclass of `LoaderOptionsModel` and defaults to
-      `NoLoaderOptions` for loaders without dataset-specific options.
+    - `LoaderOptionsT` is the type of the dataset-specific options for this
+      loader, which must be a subclass of `LoaderOptionsModel`. Use
+      `NoLoaderOptions` explicitly for loaders without dataset-specific options.
     """
 
     def __init__(
@@ -62,7 +56,7 @@ class SceneLoader(ABC, Generic[SourceT, _LoaderOptionsT]):
         self.read_config: ReadSelection = request.read
         self.map_config: MapConfig | None = request.map
         self.map_provider: MapProvider | None = map_provider
-        self.loader_options: _LoaderOptionsT = cast("_LoaderOptionsT", request.loader_options)
+        self.loader_options: LoaderOptionsT = cast("LoaderOptionsT", request.loader_options)
 
     def __init_subclass__(cls) -> None:
         """Ensure subclasses implement required DatasetSource enumeration methods."""
@@ -75,43 +69,6 @@ class SceneLoader(ABC, Generic[SourceT, _LoaderOptionsT]):
         ):
             msg = f"{cls.__name__} must implement either iter_sources_for() or iter_sources()"
             raise TypeError(msg)
-
-    @classmethod
-    def from_loader_request(
-        cls,
-        data_root: Path | str,
-        request: LoaderPlan,
-        map_provider: MapProvider | None = None,
-    ) -> Self:
-        """Construct a concrete loader instance from the unified request interface.
-
-        Parameters
-        ----------
-        data_root : Path or str
-            Root directory or base path for the dataset.
-        request : LoaderPlan
-            Full loader request containing all generic and dataset-specific
-            options.
-        map_provider : MapProvider or None, optional
-            Optional map provider prepared for the run and injected into the
-            loader instance.
-
-        Returns
-        -------
-        Self
-            A concrete instance of the loader class.
-
-        Notes
-        -----
-        This method exists to provide a consistent construction interface across
-        all loaders, which is especially useful when loaders are selected
-        dynamically at runtime.
-
-        Subclasses may override this method if they need custom construction
-        behavior, precomputation, validation, or dependency injection beyond the
-        default initializer.
-        """
-        return cls(data_root=data_root, request=request, map_provider=map_provider)
 
     @classmethod
     @abstractmethod

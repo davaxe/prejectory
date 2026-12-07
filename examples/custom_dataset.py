@@ -7,10 +7,9 @@ fields: `frame`, `id`, `x`, `y`, and `agent_category`.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import polars as pl
-from typing_extensions import override
 
 from prejectory.config import DatasetConfig, ScenesConfig, WindowConfig
 from prejectory.core import AgentCategory
@@ -18,7 +17,9 @@ from prejectory.core.scene import POSITIONS_ONLY, TrajectorySchema
 from prejectory.datasets import DatasetDescriptor, register_dataset
 from prejectory.datasets.shared.presets import benchmark_task
 from prejectory.processing.loading import DatasetSource, LoadedSourceFrame, SceneLoader
-from prejectory.runtime import ExecutionRequest, resolve_request
+from prejectory.processing.loading.models import NoLoaderOptions
+from prejectory.runtime import ExecutionRequest
+from prejectory.runtime import plan as plan_request
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -33,7 +34,7 @@ DATA: str = """frame,id,x,y,category
 """
 
 
-class MiniCsvLoader(SceneLoader[str]):
+class MiniCsvLoader(SceneLoader[str, NoLoaderOptions]):
     @override
     def iter_sources(self) -> Iterable[DatasetSource[str]]:
         # Only one DatasetSource for this simple example.
@@ -100,7 +101,7 @@ if __name__ == "__main__":
         input_dir=Path(),
         output_dir=Path("./output"),
     )
-    plan = resolve_request(request)
+    plan = plan_request(request)
     # Inspect that the plan matches expectations
     print(f"dataset: {plan.dataset}")
     print(f"input: {plan.input_dir}")

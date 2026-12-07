@@ -1,5 +1,5 @@
 [project]
-site_name = "prejectory"
+site_name = "Prejectory"
 site_url = "https://davaxe.github.io/prejectory/"
 site_description = "CLI-first preprocessing and scene generation for motion forecasting datasets."
 site_author = "Theodor Westny, David Axelsson"
@@ -9,93 +9,92 @@ repo_url = "https://github.com/davaxe/prejectory"
 repo_name = "davaxe/prejectory"
 extra_css = ["stylesheets/extra.css"]
 nav = [
-  { Home = "index.md" },
+    { Home = "index.md" },
 
-  { Start = [
-    { Installation = "start/installation.md" },
-    { "First run (CLI)" = "start/first-run-cli.md" },
-    { "Python entry" = "start/python-entry.md" },
-    { "Reading data" = "start/reading.md" },
-    {  "Scene schema" = "start/schema.md" }
-  ] },
+    { Start = [
+        { Installation = "start/installation.md" },
+        { "First run (CLI)" = "start/first-run-cli.md" },
+        { "Python entry" = "start/python-entry.md" },
+        { "Reading data" = "start/reading.md" },
+        { "Scene schema" = "start/schema.md" },
+    ] },
 
-  { "Configuration reference" = [
-    "reference/configuration/index.md",
-    { "[runtime] section" = "reference/configuration/runtime.md" },
-    { "[scenes] section" = "reference/configuration/scenes.md" },
-    { "[screening] section" = "reference/configuration/screening.md" },
-    { "[read] section" = "reference/configuration/read.md" },
-    { "[assign] section" = "reference/configuration/assign.md" },
-    { "[map] section" = "reference/configuration/map.md" },
-    { "[output] section" = "reference/configuration/output.md" },
-    { "[loader_options] section" = "reference/configuration/dataset.md" },
-  ] },
+    { "Configuration reference" = [
+        "reference/configuration/index.md",
+        { "[runtime] section" = "reference/configuration/runtime.md" },
+        { "[scenes] section" = "reference/configuration/scenes.md" },
+        { "[screening] section" = "reference/configuration/screening.md" },
+        { "[read] section" = "reference/configuration/read.md" },
+        { "[assign] section" = "reference/configuration/assign.md" },
+        { "[map] section" = "reference/configuration/map.md" },
+        { "[output] section" = "reference/configuration/output.md" },
+        { "[loader_options] section" = "reference/configuration/dataset.md" },
+    ] },
 
-  { "Dataset reference" = [
-    "reference/datasets/index.md",
-    { a43 = "reference/datasets/a43.md" },
-    { ad4che = "reference/datasets/ad4che.md" },
-    { apolloscape = "reference/datasets/apolloscape.md" },
-    { argoverse1 = "reference/datasets/argoverse1.md" },
-    { argoverse2 = "reference/datasets/argoverse2.md" },
-    { eth = "reference/datasets/eth.md" },
-    { exid = "reference/datasets/exid.md" },
-    { highd = "reference/datasets/highd.md" },
-    { hotel = "reference/datasets/hotel.md" },
-    { i80 = "reference/datasets/i80.md" },
-    { ind = "reference/datasets/ind.md" },
-    { interaction = "reference/datasets/interaction.md" },
-    { nuscenes = "reference/datasets/nuscenes.md" },
-    { opendd = "reference/datasets/opendd.md" },
-    { round = "reference/datasets/round.md" },
-    { sind = "reference/datasets/sind.md" },
-    { unid = "reference/datasets/unid.md" },
-    { univ = "reference/datasets/univ.md" },
-    { us101 = "reference/datasets/us101.md" },
-    { vod = "reference/datasets/vod.md" },
-    { waymo = "reference/datasets/waymo.md" },
-    { zara1 = "reference/datasets/zara1.md" },
-    { zara2 = "reference/datasets/zara2.md" },
-  ] },
+    { "Dataset reference" = [
+        "reference/datasets/index.md",
+        { a43 = "reference/datasets/a43.md" },
+        { ad4che = "reference/datasets/ad4che.md" },
+        { apolloscape = "reference/datasets/apolloscape.md" },
+        { argoverse1 = "reference/datasets/argoverse1.md" },
+        { argoverse2 = "reference/datasets/argoverse2.md" },
+        { eth = "reference/datasets/eth.md" },
+        { exid = "reference/datasets/exid.md" },
+        { highd = "reference/datasets/highd.md" },
+        { hotel = "reference/datasets/hotel.md" },
+        { i80 = "reference/datasets/i80.md" },
+        { ind = "reference/datasets/ind.md" },
+        { interaction = "reference/datasets/interaction.md" },
+        { nuscenes = "reference/datasets/nuscenes.md" },
+        { opendd = "reference/datasets/opendd.md" },
+        { round = "reference/datasets/round.md" },
+        { sind = "reference/datasets/sind.md" },
+        { unid = "reference/datasets/unid.md" },
+        { univ = "reference/datasets/univ.md" },
+        { us101 = "reference/datasets/us101.md" },
+        { vod = "reference/datasets/vod.md" },
+        { waymo = "reference/datasets/waymo.md" },
+        { zara1 = "reference/datasets/zara1.md" },
+        { zara2 = "reference/datasets/zara2.md" },
+    ] },
 
 
-  { "API reference" = [
-    { Overview = "reference/api/index.md" },
-    { "Core types" = [
-      "reference/api/core/index.md",
+    { "API reference" = [
+        { Overview = "reference/api/index.md" },
+        { "Core types" = [
+            "reference/api/core/index.md",
+        ] },
+        { Configuration = [
+            "reference/api/config/index.md",
+        ] },
+        { Datasets = [
+            "reference/api/datasets/index.md",
+            { "Registry operations" = "reference/api/datasets/registry.md" },
+            { "Dataset descriptor" = "reference/api/datasets/descriptor.md" },
+        ] },
+        { Runtime = [
+            "reference/api/runtime/index.md",
+            { "Requests, plans, and results" = "reference/api/runtime/planning-and-runs.md" },
+            { "Execution functions" = "reference/api/runtime/executor.md" },
+        ] },
+        { Processing = [
+            "reference/api/processing/index.md",
+            { Screening = "reference/api/processing/screening.md" },
+            { "Loader extension API" = "reference/api/processing/loading.md" },
+        ] },
+        { "I/O" = [
+            "reference/api/io/index.md",
+            { Readers = "reference/api/io/readers.md" },
+            { "Framework adapters" = "reference/api/io/adapters.md" },
+        ] },
     ] },
-    { Configuration = [
-      "reference/api/config/index.md",
-    ] },
-    { Datasets = [
-      "reference/api/datasets/index.md",
-      { "Registry operations" = "reference/api/datasets/registry.md" },
-      { "Dataset descriptor" = "reference/api/datasets/descriptor.md" },
-    ] },
-    { Runtime = [
-      "reference/api/runtime/index.md",
-      { "Requests, plans, and results" = "reference/api/runtime/planning-and-runs.md" },
-      { "Execution functions" = "reference/api/runtime/executor.md" },
-    ] },
-    { Processing = [
-      "reference/api/processing/index.md",
-      { Screening = "reference/api/processing/screening.md" },
-      { "Loader extension API" = "reference/api/processing/loading.md" },
-    ] },
-    { "I/O" = [
-      "reference/api/io/index.md",
-      { Readers = "reference/api/io/readers.md" },
-      { "Framework adapters" = "reference/api/io/adapters.md" },
-    ] },
-    {  Visualization = [
-      "reference/api/visualization/index.md",
-    ] },
-  ] },
-  { Citation =  "citation.md" }
+    { Citation = "citation.md" },
 ]
 
 [project.theme]
 variant = "modern"
+logo = "assets/logo.svg"
+favicon = "assets/favicon.svg"
 features = [
     "navigation.tabs",
     "navigation.tabs.sticky",
@@ -120,7 +119,6 @@ features = [
 ]
 
 [project.theme.icon]
-logo = "lucide/waypoints"
 repo = "fontawesome/brands/github"
 
 [[project.theme.palette]]

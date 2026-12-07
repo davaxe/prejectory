@@ -34,7 +34,7 @@ DATASET_DESCRIPTOR = DatasetDescriptor(
     default_task="benchmark",
     native_schema=A43Loader.native_trajectory_schema(),
     feature_support=DatasetFeatureSupport(map=True),
-    split_support=DatasetSplitSupport(scene=True, time_block=True),
+    split_support=DatasetSplitSupport(time_block=True),
     temporal_support=temporal_support(
         source_unit="recording",
         min_frames=52123,

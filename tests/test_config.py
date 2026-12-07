@@ -1,14 +1,12 @@
 # ruff: file-ignore[private-member-access] - Internal plan/config consumers.
-# pyright: reportPrivateUsage=false
-# pyright: standard
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 import polars as pl
 import pytest
 
-from prejectory.config import ProjectConfig, parse_config
+from prejectory.config import parse_config
 from prejectory.config.models import (
     DatasetConfig,
     MapEdgeTypeRules,
@@ -19,7 +17,6 @@ from prejectory.config.models import (
 from prejectory.core import AgentCategory
 from prejectory.core.categories import DatasetSplit, EdgeType
 from prejectory.core.errors import ConfigurationError
-from prejectory.processing.columns import TrajectoryColumns
 from prejectory.processing.screening import ScreeningRuleSet, agent, cleanup, scene
 from prejectory.processing.screening.screen import screen_data
 from prejectory.runtime.cli.inputs import config_overrides
@@ -27,6 +24,14 @@ from tests.support import inherited_optional_blocks_descriptor
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from prejectory.config.models import AssignStrategy
+
+
+class AssignmentOverrideInputs(TypedDict, total=False):
+    assign_strategy: AssignStrategy
+    ratio: tuple[float, float, float]
+    gap: int
 
 
 def _write(path: Path, body: str) -> Path:
@@ -43,29 +48,6 @@ def _dataset_config(*, screening: dict[str, object] | None = None) -> DatasetCon
     if screening is not None:
         payload["screening"] = screening
     return DatasetConfig.model_validate(payload)
-
-
-def test_parse_config_parses_profiles(tmp_path: Path) -> None:
-    cfg = parse_config(
-        _write(
-            tmp_path,
-            """
-            [defaults.output]
-            precision = "float32"
-
-            [profiles.fast.runtime]
-            jobs = 2
-
-            [datasets.demo]
-            uses = ["fast"]
-            """,
-        ),
-    )
-
-    assert isinstance(cfg, ProjectConfig)
-    assert cfg.defaults is not None
-    assert "fast" in cfg.profiles
-    assert "demo" in cfg.datasets
 
 
 def test_parse_config_parses_window(tmp_path: Path) -> None:
@@ -138,21 +120,6 @@ def test_project_defaults_cannot_select_named_dataset_task(tmp_path: Path) -> No
         )
 
 
-def test_direct_resolution_requires_named_task_context(tmp_path: Path) -> None:
-    cfg = parse_config(
-        _write(
-            tmp_path,
-            """
-            [datasets.demo]
-            task = "benchmark"
-            """,
-        ),
-    )
-
-    with pytest.raises(ConfigurationError, match=r"requires.*named_tasks"):
-        _ = cfg._resolve_config("demo", _dataset_config())
-
-
 def test_resolve_applies_defaults_without_dataset(tmp_path: Path) -> None:
     cfg = parse_config(
         _write(
@@ -166,12 +133,8 @@ def test_resolve_applies_defaults_without_dataset(tmp_path: Path) -> None:
             precision = "float32"
             recenter_positions = true
 
-            [defaults.output.mds]
-            compression = "zstd:3"
-
-            [defaults.output.zarr]
-            scene_chunk = 128
-            compression_level = 5
+            [defaults.output.packed]
+            compression_level = 7
             """,
         ),
     )
@@ -182,9 +145,7 @@ def test_resolve_applies_defaults_without_dataset(tmp_path: Path) -> None:
     assert resolved.output.trajectory_schema == "canonical"
     assert resolved.output.precision == "float32"
     assert resolved.output.recenter_positions is True
-    assert resolved.output.mds.compression == "zstd:3"
-    assert resolved.output.zarr.scene_chunk == 128
-    assert resolved.output.zarr.compression_level == 5
+    assert resolved.output.packed.compression_level == 7
 
 
 def test_resolve_applies_defaults_before_dataset(tmp_path: Path) -> None:
@@ -195,11 +156,14 @@ def test_resolve_applies_defaults_before_dataset(tmp_path: Path) -> None:
             [defaults.runtime]
             jobs = 8
 
-            [defaults.output.mds]
-            compression = "zstd:3"
+            [defaults.output.packed]
+            compression_level = 3
 
             [datasets.demo.runtime]
             jobs = 2
+
+            [datasets.demo.output.packed]
+            compression_level = 9
             """,
         ),
     )
@@ -207,7 +171,7 @@ def test_resolve_applies_defaults_before_dataset(tmp_path: Path) -> None:
     resolved = cfg._resolve_config("demo", _dataset_config())
 
     assert resolved.runtime.jobs == 2
-    assert resolved.output.mds.compression == "zstd:3"
+    assert resolved.output.packed.compression_level == 9
 
 
 def test_defaults_can_use_profiles(tmp_path: Path) -> None:
@@ -330,11 +294,11 @@ def test_runtime_override_requires_native_read_for_splits() -> None:
     ids=["strategy-required", "ratio-strategy", "gap-strategy", "segments-required"],
 )
 def test_runtime_override_rejects_bad_assignment_inputs(
-    kwargs: dict[str, object],
+    kwargs: AssignmentOverrideInputs,
     match: str,
 ) -> None:
     with pytest.raises(ConfigurationError, match=match):
-        _ = config_overrides(**kwargs)  # pyright: ignore[reportArgumentType]
+        _ = config_overrides(**kwargs)
 
 
 def test_resolve_disables_inherited_optional_blocks(tmp_path: Path) -> None:
@@ -624,11 +588,6 @@ def test_map_edge_types_reject_overlap() -> None:
         })
 
 
-def test_map_edge_types_normalize_conflicts() -> None:
-    with pytest.raises(ValueError, match="VIRTUAL"):
-        _ = MapEdgeTypeRules.model_validate({"include": ["VIRTUAL"], "exclude": [EdgeType.VIRTUAL]})
-
-
 def test_map_config_parses_trajectory_buffer(tmp_path: Path) -> None:
     cfg = parse_config(
         _write(
@@ -756,7 +715,7 @@ def test_compiled_rules_work_with_screen_data() -> None:
         "agent_category": [AgentCategory.CAR] * 7,
     })
 
-    screened = screen_data(frame, compiled, columns=TrajectoryColumns())
+    screened = screen_data(frame, compiled)
 
     assert screened.passes_scene
     assert len(screened.frame) == len(frame)

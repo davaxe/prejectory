@@ -24,3 +24,9 @@
 ## ::: prejectory.io.open_dataset
 
 ## ::: prejectory.io.OpenedDataset
+
+## ::: prejectory.io.MixedDataset
+
+## ::: prejectory.io.MixSource
+
+## ::: prejectory.io.MixedSampler

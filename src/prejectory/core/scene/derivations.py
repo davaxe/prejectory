@@ -33,10 +33,9 @@ class ConversionContext:
     """Runtime information needed to derive scene fields."""
 
     sample_time: float | None
-    group_by: str | tuple[str] | None = "id"
 
 
-DerivationApply = Callable[[pl.LazyFrame, ConversionContext], pl.LazyFrame]
+type DerivationApply = Callable[[pl.LazyFrame, ConversionContext], pl.LazyFrame]
 
 
 @dataclass(slots=True, frozen=True)
@@ -87,8 +86,6 @@ def plan_derivations(
     context: ConversionContext,
 ) -> tuple[DerivationRule, ...] | None:
     """Return the lowest-cost derivation plan for reaching the required fields."""
-    context = ConversionContext(context.sample_time, context.group_by)
-
     if (available_fields & required_fields) == required_fields:
         return ()
 
@@ -140,19 +137,16 @@ def _apply_derivative(
     order: int,
     rename: dict[int, list[str]],
     include_intermediate: bool = False,
-    sample_time: float | None = None,
 ) -> pl.LazyFrame:
     """Shared helper for derivative-based field derivation."""
     return derivative(
         data,
         x_col,
         y_col,
-        sample_time=_require_sample_time(context.sample_time)
-        if sample_time is None
-        else sample_time,
+        sample_time=_require_sample_time(context.sample_time),
         order=order,
         include_intermediate=include_intermediate,
-        group_by=context.group_by,
+        group_by="id",
         derivative_rename=rename,
     )
 

@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
+import functools
 import math
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import IntEnum, auto
 from math import ceil
-from typing import TYPE_CHECKING, Any, Protocol, TypeAlias
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol, override
 
 import numpy as np
 import numpy.typing as npt
-from typing_extensions import override
 
 from prejectory.config.models import (
     BoundingBoxExtraction,
@@ -29,10 +29,10 @@ from prejectory.core.maps import MapGraph
 from prejectory.core.scene import Scene
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable
 
 
-Point: TypeAlias = tuple[float, float]
+type Point = tuple[float, float]
 """A 2-D point as `(x, y)`."""
 
 
@@ -50,13 +50,12 @@ class PathFeature:
     points: tuple[Point, ...]
     edge_types: EdgeType | tuple[EdgeType, ...]
     closed: bool = False
-    key: str | None = None
     min_distance: float | None = None
-    interpolation_distance: float | None = None
+    """Per-feature point-thinning distance; overrides the build-wide `min_distance`."""
 
 
-MapFeature: TypeAlias = PointFeature | PathFeature
-MapExtractor: TypeAlias = Callable[[Scene, MapGraph], MapGraph]
+type MapFeature = PointFeature | PathFeature
+type MapExtractor = Callable[[Scene, MapGraph], MapGraph]
 
 
 @dataclass(slots=True, frozen=True)
@@ -97,6 +96,47 @@ def bind_map_provider(provider: MapProvider, reference: MapReference) -> BoundMa
 def resolve_map_key(scene: Scene, reference: MapReference) -> str | None:
     """Return the effective map key for a scene/reference pair."""
     return reference.map_key or scene.map_key
+
+
+@dataclass(frozen=True, slots=True)
+class FileMapProvider(MapProvider):
+    """Build the map file named by each scene's map key, caching recent maps.
+
+    `open_builder` must be picklable (a top-level function or class) so the
+    provider can be sent to worker processes.
+    """
+
+    config: MapConfig
+    open_builder: Callable[[Path], FeatureMapBuilder]
+
+    @override
+    def resolve(self, scene: Scene, reference: MapReference) -> MapGraph | None:
+        key = resolve_map_key(scene, reference)
+        if key is None:
+            return None
+        map_graph = _build_map_file(
+            self.open_builder,
+            str(key),
+            self.config.min_distance,
+            self.config.interpolation_distance,
+            removed_edge_types(self.config.edge_types),
+        )
+        return extract_configured_map(map_graph, scene, self.config)
+
+
+@functools.lru_cache(maxsize=10)
+def _build_map_file(
+    open_builder: Callable[[Path], FeatureMapBuilder],
+    key: str,
+    min_distance: float | None,
+    interpolation_distance: float | None,
+    skip_edge_types: frozenset[EdgeType],
+) -> MapGraph:
+    return open_builder(Path(key)).build(
+        min_distance=min_distance,
+        interpolation_distance=interpolation_distance,
+        skip_edge_types=skip_edge_types,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,7 +223,7 @@ def extract_configured_map(map_graph: MapGraph, scene: Scene, config: MapConfig)
 
 def extract(
     graph: MapGraph,
-    center: tuple[float, float] | npt.NDArray[np.floating[Any]] | None,
+    center: tuple[float, float] | npt.NDArray[np.floating[Any]],
     extraction: MapExtraction,
     *,
     relevant_positions: npt.NDArray[np.floating[Any]] | Scene | None = None,
@@ -215,15 +255,27 @@ def extract(
             return graph
 
 
+def removed_edge_types(edge_types: MapEdgeTypeRules | None) -> frozenset[EdgeType]:
+    """Return the edge types that `apply_edge_type_config` removes, judged after remapping."""
+    if edge_types is None:
+        return frozenset()
+
+    def is_removed(edge_type: EdgeType) -> bool:
+        target = edge_types.remap.get(edge_type, edge_type)
+        excluded = edge_types.include is not None and target not in edge_types.include
+        return excluded or target in edge_types.exclude
+
+    return frozenset(edge_type for edge_type in EdgeType if is_removed(edge_type))
+
+
 def apply_edge_type_config(map_graph: MapGraph, edge_types: MapEdgeTypeRules | None) -> MapGraph:
     """Apply edge-type remapping and filtering to a graph."""
     if edge_types is None or map_graph.num_edges == 0:
         return map_graph
 
-    include, exclude, remap = _normalize_edge_type_rules(edge_types)
     remapped_edge_types = np.array(map_graph.edge_types, copy=True)
     changed = False
-    for source, target in remap.items():
+    for source, target in edge_types.remap.items():
         source_value = int(source)
         target_value = int(target)
         matches = remapped_edge_types == source_value
@@ -232,11 +284,11 @@ def apply_edge_type_config(map_graph: MapGraph, edge_types: MapEdgeTypeRules | N
             changed = True
 
     edge_mask = np.ones(map_graph.num_edges, dtype=bool)
-    if include is not None:
-        include_values = np.array([int(edge_type) for edge_type in include], dtype=np.int32)
+    if edge_types.include is not None:
+        include_values = np.array([int(t) for t in edge_types.include], dtype=np.int32)
         edge_mask &= np.isin(remapped_edge_types, include_values)
-    if exclude:
-        exclude_values = np.array([int(edge_type) for edge_type in exclude], dtype=np.int32)
+    if edge_types.exclude:
+        exclude_values = np.array([int(t) for t in edge_types.exclude], dtype=np.int32)
         edge_mask &= ~np.isin(remapped_edge_types, exclude_values)
 
     if not edge_mask.all():
@@ -245,7 +297,6 @@ def apply_edge_type_config(map_graph: MapGraph, edge_types: MapEdgeTypeRules | N
         return MapGraph(
             node_positions=filtered_graph.node_positions,
             edge_indices=filtered_graph.edge_indices,
-            node_types=filtered_graph.node_types,
             edge_types=filtered_edge_types,
         )
 
@@ -255,34 +306,16 @@ def apply_edge_type_config(map_graph: MapGraph, edge_types: MapEdgeTypeRules | N
     return MapGraph(
         node_positions=map_graph.node_positions,
         edge_indices=map_graph.edge_indices,
-        node_types=map_graph.node_types,
         edge_types=remapped_edge_types,
     )
 
 
-def _normalize_edge_type_rules(
-    edge_types: MapEdgeTypeRules,
-) -> tuple[frozenset[EdgeType] | None, frozenset[EdgeType], dict[EdgeType, EdgeType]]:
-    include = (
-        None
-        if edge_types.include is None
-        else frozenset(EdgeType.from_value(edge_type) for edge_type in edge_types.include)
-    )
-    exclude = frozenset(EdgeType.from_value(edge_type) for edge_type in edge_types.exclude)
-    remap = {
-        EdgeType.from_value(source): EdgeType.from_value(target)
-        for source, target in edge_types.remap.items()
-    }
-    return include, exclude, remap
-
-
 @dataclass(frozen=True, slots=True)
 class MapBuildOptions:
-    """Global sampling and edge-remapping options for map compilation."""
+    """Global sampling options for map compilation."""
 
     min_distance: float
     interpolation_distance: float
-    edge_remap: dict[EdgeType, EdgeType] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Validate distance parameters after initialization."""
@@ -301,8 +334,6 @@ class MapBuildOptions:
         cls,
         min_distance: float | None,
         interpolation_distance: float | None,
-        *,
-        edge_remap: Mapping[EdgeType, EdgeType] | None = None,
     ) -> MapBuildOptions:
         """Create validated options from nullable distance inputs."""
         resolved_min_distance = 0.0 if min_distance is None else min_distance
@@ -312,48 +343,24 @@ class MapBuildOptions:
         return cls(
             min_distance=resolved_min_distance,
             interpolation_distance=resolved_interpolation_distance,
-            edge_remap={} if edge_remap is None else dict(edge_remap),
         )
 
 
-class InterpolationStage(IntEnum):
-    """Stage of an interpolation step."""
+def _intermediate_points(src: Point, dst: Point, target_distance: float) -> list[Point]:
+    """Return evenly spaced points strictly between *src* and *dst*.
 
-    INTERMEDIATE = auto()
-    LAST = auto()
-
-
-def interpolate_position(
-    src: Point,
-    dst: Point,
-    target_distance: float | None = None,
-) -> list[tuple[InterpolationStage, int, Point]]:
-    """Interpolate positions between *src* and *dst*."""
+    Segments no longer than `target_distance` (or an infinite target) get none.
+    """
     dx = dst[0] - src[0]
     dy = dst[1] - src[1]
     distance = math.sqrt(dx * dx + dy * dy)
-
-    if target_distance is None or target_distance == float("inf") or distance <= target_distance:
-        return [(InterpolationStage.LAST, 0, dst)]
+    if target_distance == float("inf") or distance <= target_distance:
+        return []
 
     num_steps = ceil(distance / target_distance)
     step_x = dx / num_steps
     step_y = dy / num_steps
-
-    points: list[tuple[InterpolationStage, int, Point]] = []
-    for i in range(1, num_steps):
-        x = src[0] + step_x * i
-        y = src[1] + step_y * i
-        points.append((InterpolationStage.INTERMEDIATE, i - 1, (x, y)))
-
-    points.append((InterpolationStage.LAST, num_steps - 1, dst))
-    return points
-
-
-@dataclass(frozen=True, slots=True)
-class _CompiledPath:
-    start_node: int
-    end_node: int
+    return [(src[0] + step_x * i, src[1] + step_y * i) for i in range(1, num_steps)]
 
 
 @dataclass(slots=True)
@@ -361,19 +368,22 @@ class MapGraphCompiler:
     """Compile semantic map features into a `MapGraph`."""
 
     options: MapBuildOptions
+    skip_edge_types: frozenset[EdgeType] = frozenset()
     _x: list[float] = field(default_factory=list, init=False)
     _y: list[float] = field(default_factory=list, init=False)
     _edge_src: list[int] = field(default_factory=list, init=False)
     _edge_dst: list[int] = field(default_factory=list, init=False)
     _edge_types: list[int] = field(default_factory=list, init=False)
     _seen_edges: set[tuple[int, int, int]] = field(default_factory=set, init=False)
-    _paths_by_key: dict[str, _CompiledPath] = field(default_factory=dict, init=False)
 
     def compile(self, features: Iterable[MapFeature]) -> MapGraph:
         """Compile semantic features into a `MapGraph`."""
+        skipped_path = False
         for feature in features:
             if isinstance(feature, PointFeature):
                 _ = self._add_node(*feature.point)
+            elif self._is_skipped(feature):
+                skipped_path = True
             else:
                 self._compile_path(feature)
 
@@ -383,11 +393,23 @@ class MapGraphCompiler:
         ])
         edge_indices = np.array([self._edge_src, self._edge_dst], dtype=np.int32)
         edge_types = np.array(self._edge_types, dtype=np.int32)
-        return MapGraph(
+        graph = MapGraph(
             edge_indices=edge_indices,
             node_positions=node_positions,
             edge_types=edge_types,
         )
+        # A skipped path would have added at least one edge, and removing an edge
+        # also removes the nodes that no kept edge uses; do the same here.
+        return _drop_unreferenced_nodes(graph) if skipped_path else graph
+
+    def _is_skipped(self, feature: PathFeature) -> bool:
+        if not self.skip_edge_types or len(feature.points) < 2:
+            return False
+        edge_types = _normalize_edge_types(
+            feature.edge_types,
+            len(feature.points) - 1 + int(feature.closed),
+        )
+        return all(edge_type in self.skip_edge_types for edge_type in edge_types)
 
     def _compile_path(self, feature: PathFeature) -> None:
         points = list(feature.points)
@@ -402,7 +424,9 @@ class MapGraphCompiler:
             points=points,
             edge_types=edge_types,
             closed=feature.closed,
-            min_distance=self.options.min_distance,
+            min_distance=(
+                self.options.min_distance if feature.min_distance is None else feature.min_distance
+            ),
         )
         if not retained_points:
             return
@@ -423,7 +447,6 @@ class MapGraphCompiler:
             prev_node = dst_node
             prev_point = dst_point
 
-        end_node = prev_node
         if feature.closed and len(retained_points) > 1:
             self._add_interpolated_edge(
                 src_id=prev_node,
@@ -432,15 +455,6 @@ class MapGraphCompiler:
                 dst_point=retained_points[0],
                 interpolation_distance=self.options.interpolation_distance,
                 edge_type=retained_edge_types[-1],
-            )
-
-        if feature.key is not None:
-            if feature.key in self._paths_by_key:
-                msg = f"Duplicate path key {feature.key!r}."
-                raise ValueError(msg)
-            self._paths_by_key[feature.key] = _CompiledPath(
-                start_node=first_node,
-                end_node=end_node,
             )
 
     def _add_interpolated_edge(
@@ -454,14 +468,11 @@ class MapGraphCompiler:
         edge_type: EdgeType,
     ) -> None:
         prev_id = src_id
-        for stage, _, point in interpolate_position(
-            src_point,
-            dst_point,
-            target_distance=interpolation_distance,
-        ):
-            new_id = dst_id if stage == InterpolationStage.LAST else self._add_node(*point)
+        for point in _intermediate_points(src_point, dst_point, interpolation_distance):
+            new_id = self._add_node(*point)
             self._add_edge(prev_id, new_id, edge_type)
             prev_id = new_id
+        self._add_edge(prev_id, dst_id, edge_type)
 
     def _add_node(self, x: float, y: float) -> int:
         node_id = len(self._x)
@@ -470,15 +481,31 @@ class MapGraphCompiler:
         return node_id
 
     def _add_edge(self, src: int, dst: int, edge_type: EdgeType) -> None:
-        edge_type_val = self.options.edge_remap.get(edge_type, edge_type)
-        edge_key = (src, dst, int(edge_type_val))
+        edge_key = (src, dst, int(edge_type))
         if edge_key in self._seen_edges:
             return
 
         self._seen_edges.add(edge_key)
         self._edge_src.append(src)
         self._edge_dst.append(dst)
-        self._edge_types.append(int(edge_type_val))
+        self._edge_types.append(int(edge_type))
+
+
+def _drop_unreferenced_nodes(graph: MapGraph) -> MapGraph:
+    """Return `graph` without nodes that no edge references, as `MapGraph.filter_edges` does."""
+    if graph.num_edges == 0:
+        return MapGraph.empty()
+    node_mask = np.zeros(graph.num_nodes, dtype=bool)
+    node_mask[np.unique(graph.edge_indices)] = True
+    if node_mask.all():
+        return graph
+    remap = np.full(graph.num_nodes, -1, dtype=np.int32)
+    remap[node_mask] = np.arange(node_mask.sum(), dtype=np.int32)
+    return MapGraph(
+        node_positions=graph.node_positions[node_mask],
+        edge_indices=remap[graph.edge_indices],
+        edge_types=graph.edge_types,
+    )
 
 
 def _normalize_edge_types(
@@ -549,21 +576,20 @@ class FeatureMapBuilder(ABC):
         """Yield semantic map features to compile."""
         ...
 
-    def edge_remap(self) -> Mapping[EdgeType, EdgeType]:
-        """Return optional edge-type remapping for compilation."""
-        _ = self
-        return {}
-
     def build(
         self,
         min_distance: float | None = None,
         interpolation_distance: float | None = None,
+        skip_edge_types: frozenset[EdgeType] = frozenset(),
     ) -> MapGraph:
-        """Compile this builder's features into a map graph."""
+        """Compile this builder's features into a map graph.
+
+        Paths whose edges all have a type in `skip_edge_types` are left out,
+        with the same result as removing those edges after compiling.
+        """
         options = MapBuildOptions.from_distances(
             min_distance=min_distance,
             interpolation_distance=interpolation_distance,
-            edge_remap=self.edge_remap(),
         )
-        compiler = MapGraphCompiler(options)
+        compiler = MapGraphCompiler(options, skip_edge_types=skip_edge_types)
         return compiler.compile(self.iter_features())

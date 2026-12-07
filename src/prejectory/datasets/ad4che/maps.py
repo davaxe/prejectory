@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, override
 
 import cv2
 import numpy as np
 import numpy.typing as npt
-from typing_extensions import override
 
 from prejectory.core.categories import EdgeType
 from prejectory.processing.maps import (
@@ -95,7 +94,7 @@ class AD4CHEMapBuilder(FeatureMapBuilder):
         for cnt in contours:
             if len(cnt) <= 1:
                 continue
-            coords = cnt[:, 0, :] * self.pixel_to_meter
+            coords = np.asarray(cnt[:, 0, :], dtype=np.float64) * self.pixel_to_meter
             coords = _spatial_downsample_polyline(coords, d_min=self.spatial_ds)
             if len(coords) < 2:
                 continue

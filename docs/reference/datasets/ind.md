@@ -76,7 +76,7 @@ Expected raw data layout for this loader.
 Use the CLI for current native split and assignment support.
 
 ```bash
-prejectory split-support ind
+prejectory inspect ind
 ```
 
 ## References

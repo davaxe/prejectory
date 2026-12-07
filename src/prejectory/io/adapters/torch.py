@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Generic, TypeVar
 
 from prejectory.core.errors import MissingPredictionBoundsError
 from prejectory.core.optional import raise_missing_optional_dependency
 
 try:
+    from typing import override
+
     import torch
-    from torch.utils.data import Dataset, IterableDataset
-    from typing_extensions import override
+    from torch.utils.data import Dataset
 except ModuleNotFoundError as error:
     raise_missing_optional_dependency(
         error,
@@ -20,15 +20,8 @@ except ModuleNotFoundError as error:
     )
 
 
-from prejectory.io.base import DatasetReader, IterableDatasetReader
+from prejectory.io.base import DatasetReader
 from prejectory.io.records import PredictionBounds, SceneRecord
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator
-
-
-ReaderT = TypeVar("ReaderT", bound=DatasetReader[SceneRecord])
-IterableReaderT = TypeVar("IterableReaderT", bound=IterableDatasetReader[SceneRecord])
 
 
 @dataclass(slots=True)
@@ -59,8 +52,6 @@ class TorchSceneRecord:
     """2D map node coordinates with shape `(M, 2)`."""
     map_edge_indices: torch.Tensor
     """Directed map connectivity with shape `(2, E)`."""
-    map_node_types: torch.Tensor
-    """Integer-encoded map node types with shape `(M,)`."""
     map_edge_types: torch.Tensor
     """Integer-encoded map edge types with shape `(E,)`."""
     ego_agent_id: int | None
@@ -93,7 +84,6 @@ class TorchSceneRecord:
             future_mask=self.valid_mask[:, bounds.prediction_origin : bounds.prediction_end],
             map_node_positions=self.map_node_positions,
             map_edge_indices=self.map_edge_indices,
-            map_node_types=self.map_node_types,
             map_edge_types=self.map_edge_types,
             ego_agent_id=self.ego_agent_id,
         )
@@ -117,12 +107,11 @@ class TorchForecastRecord:
     future_mask: torch.Tensor
     map_node_positions: torch.Tensor
     map_edge_indices: torch.Tensor
-    map_node_types: torch.Tensor
     map_edge_types: torch.Tensor
     ego_agent_id: int | None
 
 
-class TorchSceneDataset(Dataset[TorchSceneRecord], Generic[ReaderT]):
+class TorchSceneDataset[ReaderT: DatasetReader[SceneRecord]](Dataset[TorchSceneRecord]):
     """Map-style Torch dataset over any `DatasetReader[SceneRecord]`."""
 
     def __init__(self, reader: ReaderT, *, copy: bool = True) -> None:
@@ -140,26 +129,7 @@ class TorchSceneDataset(Dataset[TorchSceneRecord], Generic[ReaderT]):
         return to_torch_scene_record(self.reader[index], copy=self._copy)
 
 
-class IterableTorchSceneDataset(IterableDataset[TorchSceneRecord], Generic[IterableReaderT]):
-    """Iterable Torch dataset wrapper over any `DatasetReader[SceneRecord]`."""
-
-    def __init__(self, reader: IterableReaderT, *, copy: bool = True) -> None:
-        super().__init__()
-        self.reader: IterableReaderT = reader
-        self._copy: bool = copy
-
-    @override
-    def __iter__(self) -> Iterator[TorchSceneRecord]:
-        """Iterate over full-horizon scene records converted to Torch tensors."""
-        for record in self.reader:
-            yield to_torch_scene_record(record, copy=self._copy)
-
-    def __len__(self) -> int:
-        """Return the number of scene records visible through the wrapped reader."""
-        return len(self.reader)
-
-
-class TorchForecastDataset(Dataset[TorchForecastRecord], Generic[ReaderT]):
+class TorchForecastDataset[ReaderT: DatasetReader[SceneRecord]](Dataset[TorchForecastRecord]):
     """Map-style Torch forecast view over full-horizon scene records."""
 
     def __init__(
@@ -182,36 +152,6 @@ class TorchForecastDataset(Dataset[TorchForecastRecord], Generic[ReaderT]):
         return self.dataset[index].forecast(self.bounds)
 
 
-class IterableTorchForecastDataset(
-    IterableDataset[TorchForecastRecord],
-    Generic[IterableReaderT],
-):
-    """Iterable Torch forecast view over full-horizon scene records."""
-
-    def __init__(
-        self,
-        reader: IterableReaderT,
-        *,
-        bounds: PredictionBounds | None = None,
-        copy: bool = True,
-    ) -> None:
-        super().__init__()
-        self.dataset: IterableTorchSceneDataset[IterableReaderT] = IterableTorchSceneDataset(
-            reader,
-            copy=copy,
-        )
-        self.bounds: PredictionBounds | None = bounds
-
-    @override
-    def __iter__(self) -> Iterator[TorchForecastRecord]:
-        for record in self.dataset:
-            yield record.forecast(self.bounds)
-
-    def __len__(self) -> int:
-        """Report the number of records exposed by the wrapped reader."""
-        return len(self.dataset)
-
-
 def to_torch_scene_record(record: SceneRecord, *, copy: bool = True) -> TorchSceneRecord:
     """Convert a framework-neutral scene record into Torch tensors."""
     # Some readers can expose read-only NumPy views; copy once so Torch receives
@@ -229,7 +169,6 @@ def to_torch_scene_record(record: SceneRecord, *, copy: bool = True) -> TorchSce
         valid_mask=torch.asarray(record.valid_mask, copy=copy),
         map_node_positions=torch.asarray(record.map_node_positions, copy=copy),
         map_edge_indices=torch.asarray(record.map_edge_indices, copy=copy),
-        map_node_types=torch.asarray(record.map_node_types, copy=copy),
         map_edge_types=torch.asarray(record.map_edge_types, copy=copy),
         ego_agent_id=record.ego_agent_id,
     )

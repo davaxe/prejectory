@@ -18,18 +18,17 @@ from prejectory.config.models import (
     ShuffledTimeBlockAssign,
     SourceAssign,
     TimeBlockAssign,
+    effective_prediction_bounds,
+    effective_scene_window,
 )
-from prejectory.config.parse import ProjectConfig, parse_config
+from prejectory.config.parse import ProjectConfig, lookup_named_task, parse_config
 from prejectory.io.base import StorageBackend
 from prejectory.io.records import PredictionBounds
 from prejectory.processing.models import SplitAssignmentPlan
-from prejectory.runtime.types import (
-    ExecutionPlan,
-    build_loader_plan,
-    resolve_effective_scene_window,
-)
+from prejectory.runtime.types import ExecutionPlan, build_loader_plan
 
 if TYPE_CHECKING:
+    from prejectory.config.models import OutputConfig
     from prejectory.datasets.registry import DatasetDescriptor
     from prejectory.runtime.types import ExecutionRequest
 
@@ -47,11 +46,11 @@ def build_execution_plan(
     _validate_output_path(request)
     include_map = request.include_map
     storage_backend = _resolve_storage_backend(request.storage_backend)
-    validate_backend_dependencies(storage_backend)
     resolved_config, selected_task = _resolve_dataset_config(
         descriptor=descriptor,
         request=request,
     )
+    validate_backend_dependencies(storage_backend, resolved_config.output)
     _validate_read_support(descriptor, resolved_config.read)
     _validate_assignment_support(descriptor, resolved_config.assign)
     _validate_feature_support(descriptor, resolved_config)
@@ -61,10 +60,9 @@ def build_execution_plan(
         resolved_config=resolved_config,
         include_map=include_map,
     )
-    assignment_request = SplitAssignmentPlan.from_config(resolved_config.assign, seed=request.seed)
-    effective_horizon_frames, effective_prediction_bounds, effective_sample_time = (
-        resolve_effective_scene_window(resolved_config)
-    )
+    assignment_request = SplitAssignmentPlan(resolved_config.assign, seed=request.seed)
+    effective_horizon_frames, effective_sample_time = effective_scene_window(resolved_config.scenes)
+    effective_bounds = effective_prediction_bounds(resolved_config)
     logger.debug(
         "Built execution plan",
         extra={
@@ -85,11 +83,10 @@ def build_execution_plan(
         _assignment=assignment_request,
         effective_horizon_frames=effective_horizon_frames,
         effective_prediction_bounds=None
-        if effective_prediction_bounds is None
-        else PredictionBounds(*effective_prediction_bounds),
+        if effective_bounds is None
+        else PredictionBounds(*effective_bounds),
         effective_sample_time=effective_sample_time,
         limit=request.limit,
-        seed=request.seed,
         overwrite=request.overwrite,
         config=resolved_config,
     )
@@ -237,16 +234,7 @@ def _resolve_dataset_config(
         task = request.task
         if isinstance(task, str):
             selected_task = task
-            if task not in descriptor.tasks:
-                available = ", ".join(sorted(descriptor.tasks)) or "none"
-                msg = (
-                    f"Unknown task '{task}' for dataset {descriptor.name}. "
-                    f"Available tasks: {available}."
-                )
-                raise prejectory_exceptions.ConfigurationError(
-                    msg,
-                )
-            task = descriptor.tasks[task]
+            task = lookup_named_task(descriptor.name, task, descriptor.tasks)
         else:
             selected_task = None
         patch = patch.model_copy(update={"task": Clear() if task is None else task})
@@ -255,13 +243,9 @@ def _resolve_dataset_config(
     return config, selected_task
 
 
-def validate_backend_dependencies(backend: StorageBackend) -> None:
+def validate_backend_dependencies(backend: StorageBackend, output: OutputConfig) -> None:
     """Check optional backend dependencies before writing anything."""
-    if backend == StorageBackend.MDS:
-        from prejectory.io.backends.mds import MDSDatasetWriter  # ruff: ignore[import-outside-top-level]
+    if backend == StorageBackend.PACKED and output.packed.compression_level is not None:
+        from prejectory.io.encoding.packed import zstd_codec  # ruff: ignore[import-outside-top-level]
 
-        _ = MDSDatasetWriter
-    elif backend == StorageBackend.ZARR:
-        from prejectory.io.backends.zarr import ZarrDatasetWriter  # ruff: ignore[import-outside-top-level]
-
-        _ = ZarrDatasetWriter
+        _ = zstd_codec()

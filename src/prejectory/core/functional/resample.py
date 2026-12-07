@@ -1,9 +1,14 @@
+# ty: ignore[invalid-assignment, invalid-explicit-return, invalid-argument-type]
+# Work around lost constrained DataFrameT relationships in ty.
+# https://github.com/astral-sh/ty/issues/688
+# https://github.com/astral-sh/ty/issues/3605
+
 """Temporal resampling utilities for trajectory tables."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import StrEnum
 from fractions import Fraction
 from typing import TYPE_CHECKING, Final, Literal, cast
@@ -20,13 +25,14 @@ from prejectory.core.functional.basic import normalize_group_by
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from prejectory.core.typing import DataFrameT
 
-SEGMENT_COLUMN: Final = "_resample_segment"
+SEGMENT_COLUMN: Final[str] = "_resample_segment"
 
-EmittedDerivative = Literal["velocity", "acceleration"]
-Interpolator = PPoly
-InterpolatorFactory = Callable[[npt.NDArray[np.float64], npt.NDArray[np.float64]], Interpolator]
+type EmittedDerivative = Literal["velocity", "acceleration"]
+type Interpolator = PPoly
+type InterpolatorFactory = Callable[
+    [npt.NDArray[np.float64], npt.NDArray[np.float64]], Interpolator
+]
 
 
 class ResampleMethod(StrEnum):
@@ -78,39 +84,6 @@ class ResampleSpec:
             msg = "Linear resampling does not support emitting derivatives."
             raise LoaderConfigError(msg)
 
-    @classmethod
-    def cubic(cls, up: int = 1, down: int = 1) -> ResampleSpec:
-        """Return a spec for cubic spline resampling."""
-        return cls(up=up, down=down, method=ResampleMethod.CUBIC)
-
-    @classmethod
-    def pchip(cls, up: int = 1, down: int = 1) -> ResampleSpec:
-        """Return a spec for PCHIP resampling."""
-        return cls(up=up, down=down, method=ResampleMethod.PCHIP)
-
-    @classmethod
-    def linear(cls, up: int = 1, down: int = 1) -> ResampleSpec:
-        """Return a spec for linear resampling."""
-        return cls(up=up, down=down, method=ResampleMethod.LINEAR)
-
-    def _with_update(self, **kwargs: object) -> ResampleSpec:
-        return replace(self, **kwargs)
-
-    def with_sample_time(self, sample_time: float) -> ResampleSpec:
-        """Return a copy with a different sampling interval."""
-        return self._with_update(sample_time=sample_time)
-
-    def with_emit(
-        self,
-        *,
-        acceleration: bool | None = None,
-        velocity: bool | None = None,
-    ) -> ResampleSpec:
-        """Return a copy with different derivative emission settings."""
-        emit_velocity = self.emit_velocity if velocity is None else velocity
-        emit_acceleration = self.emit_acceleration if acceleration is None else acceleration
-        return self._with_update(emit_velocity=emit_velocity, emit_acceleration=emit_acceleration)
-
     @property
     def no_resampling(self) -> bool:
         """Whether the specification keeps the original sampling rate."""
@@ -146,7 +119,7 @@ class ResamplePlan:
         return (self.frame_column, *self.coordinates)
 
 
-def resample(
+def resample[DataFrameT: (pl.DataFrame, pl.LazyFrame)](
     data: DataFrameT,
     spec: ResampleSpec | None = None,
     *,
@@ -241,7 +214,7 @@ def _resolve_request(
     )
 
 
-def _segment_data(
+def _segment_data[DataFrameT: (pl.DataFrame, pl.LazyFrame)](
     data: DataFrameT,
     *,
     frame_column: str,
@@ -257,7 +230,9 @@ def _segment_data(
     return data.with_columns(expr.alias(SEGMENT_COLUMN))
 
 
-def _normalize_frame_origin(data: DataFrameT, plan: ResamplePlan) -> DataFrameT:
+def _normalize_frame_origin[DataFrameT: (pl.DataFrame, pl.LazyFrame)](
+    data: DataFrameT, plan: ResamplePlan
+) -> DataFrameT:
     """Normalize frame indices relative to the configured temporal origin."""
     origin = pl.col(plan.frame_column).min()
     if plan.time_origin_by:
@@ -276,7 +251,9 @@ def _not_packed_columns(plan: ResamplePlan) -> pl.Expr:
     return pl.all().exclude(excluded)
 
 
-def _linear_resample(data: DataFrameT, spec: ResampleSpec, plan: ResamplePlan) -> DataFrameT:
+def _linear_resample[DataFrameT: (pl.DataFrame, pl.LazyFrame)](
+    data: DataFrameT, spec: ResampleSpec, plan: ResamplePlan
+) -> DataFrameT:
     """Resample trajectory data using linear interpolation and carry-forward values."""
     if spec.no_resampling:
         return data
@@ -296,13 +273,17 @@ def _linear_resample(data: DataFrameT, spec: ResampleSpec, plan: ResamplePlan) -
     return data.drop(SEGMENT_COLUMN, strict=False)
 
 
-def _downsample_dataframe(data: DataFrameT, *, factor: int, frame_column: str) -> DataFrameT:
+def _downsample_dataframe[DataFrameT: (pl.DataFrame, pl.LazyFrame)](
+    data: DataFrameT, *, factor: int, frame_column: str
+) -> DataFrameT:
     return data.filter(pl.col(frame_column) % factor == 0).with_columns(
         (pl.col(frame_column) // factor).alias(frame_column),
     )
 
 
-def _upsample_dataframe(data: DataFrameT, *, factor: int, plan: ResamplePlan) -> DataFrameT:
+def _upsample_dataframe[DataFrameT: (pl.DataFrame, pl.LazyFrame)](
+    data: DataFrameT, *, factor: int, plan: ResamplePlan
+) -> DataFrameT:
     scaled = data.with_columns((pl.col(plan.frame_column) * factor).alias(plan.frame_column))
     frame_range = pl.int_range(
         pl.col(plan.frame_column).min(),
@@ -335,7 +316,7 @@ def _upsample_dataframe(data: DataFrameT, *, factor: int, plan: ResamplePlan) ->
     )
 
 
-def _spline_resample(
+def _spline_resample[DataFrameT: (pl.DataFrame, pl.LazyFrame)](
     data: DataFrameT,
     spec: ResampleSpec,
     plan: ResamplePlan,

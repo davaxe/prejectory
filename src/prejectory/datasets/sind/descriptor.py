@@ -23,11 +23,10 @@ _open_sind_resources = named_shared_map_resources_factory(
         ("Chongqing", root / "Chongqing" / "NR_ll2.osm"),
         ("Tianjin", root / "Tianjin" / "map_relink_law_save.osm"),
     ),
-    build_map=lambda path, config: OSMMapBuilder(
-        path,
-        force_zone_from_origin=(0, 0),
-        local_origin_latlon=(0, 0),
-    ).build(config.min_distance, config.interpolation_distance),
+    build_map=lambda path, config: OSMMapBuilder(path, origin_latlon=(0, 0)).build(
+        config.min_distance,
+        config.interpolation_distance,
+    ),
 )
 
 
@@ -46,7 +45,7 @@ DATASET_DESCRIPTOR = DatasetDescriptor(
     native_schema=SindLoader.native_trajectory_schema(),
     map_provider_factory=_open_sind_resources,
     feature_support=DatasetFeatureSupport(map=True),
-    split_support=DatasetSplitSupport(scene=True, source=True, time_block=True),
+    split_support=DatasetSplitSupport(source=True, time_block=True),
     temporal_support=temporal_support(
         source_unit="recording",
         min_frames=4715,

@@ -3,54 +3,48 @@
 from __future__ import annotations
 
 import struct
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, override
 
 import polars as pl
-from typing_extensions import override
 
 from prejectory.core.categories import AgentCategory, DatasetSplit
 from prejectory.core.scene import POSITIONS_VELOCITY_YAW
 from prejectory.datasets.waymo.protos import lean_scenario_pb2
 from prejectory.processing.loading.base import SceneLoader
-from prejectory.processing.loading.models import DatasetSource, LoadedSourceFrame
+from prejectory.processing.loading.models import DatasetSource, LoadedSourceFrame, NoLoaderOptions
 from prejectory.processing.maps import MapReference
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
-    from pathlib import Path
 
     from prejectory.core.scene import TrajectorySchema
 
 
-_NATIVE_SPLITS = (DatasetSplit.TRAIN, DatasetSplit.VAL, DatasetSplit.TEST)
+_SPLIT_DIRS: dict[DatasetSplit, str] = {
+    DatasetSplit.TRAIN: "training",
+    DatasetSplit.VAL: "validation",
+    DatasetSplit.TEST: "testing",
+}
 
 
-class WaymoLoader(SceneLoader):
+class WaymoLoader(SceneLoader[Path, NoLoaderOptions]):
     """Loader for Waymo scenarios stored in TFRecord format."""
-
-    @staticmethod
-    def _sources_from_dir(data_dir: Path) -> Iterable[DatasetSource[Path]]:
-        if not data_dir.is_dir():
-            return
-        for tfrecord_path in sorted(data_dir.glob("*.tfrecord*")):
-            yield DatasetSource(identifier=tfrecord_path.stem, payload=tfrecord_path)
 
     @override
     def iter_sources_for(self, split: DatasetSplit) -> Iterable[DatasetSource[Path]]:
-        if split is DatasetSplit.TRAIN:
-            yield from self._sources_from_dir(self.root / "training")
-        elif split is DatasetSplit.VAL:
-            yield from self._sources_from_dir(self.root / "validation")
-        else:
-            yield from self._sources_from_dir(self.root / "testing")
+        data_dir = self.root / _SPLIT_DIRS[split]
+        if not data_dir.is_dir():
+            return
+        for tfrecord_path in sorted(data_dir.glob("*.tfrecord*")):
+            # Use the full name: shards share the stem (`training.tfrecord-00000-of-01000`
+            # has stem `training`), and the identifier seeds scene split assignment.
+            yield DatasetSource(identifier=tfrecord_path.name, payload=tfrecord_path)
 
     @override
     def count_sources_for(self, split: DatasetSplit) -> int | None:
-        if split is DatasetSplit.TRAIN:
-            return self._count_sources(self.root / "training")
-        if split is DatasetSplit.VAL:
-            return self._count_sources(self.root / "validation")
-        return self._count_sources(self.root / "testing")
+        data_dir = self.root / _SPLIT_DIRS[split]
+        return sum(1 for _ in data_dir.glob("*.tfrecord*")) if data_dir.is_dir() else 0
 
     @override
     def load_source(self, source: DatasetSource[Path]) -> Iterable[LoadedSourceFrame]:
@@ -69,10 +63,6 @@ class WaymoLoader(SceneLoader):
     @override
     def native_trajectory_schema(cls) -> TrajectorySchema:
         return POSITIONS_VELOCITY_YAW
-
-    @staticmethod
-    def _count_sources(data_dir: Path) -> int:
-        return sum(1 for _ in data_dir.glob("*.tfrecord*")) if data_dir.is_dir() else 0
 
 
 def _scenario_to_polars(scenario: lean_scenario_pb2.LeanScenario) -> pl.DataFrame:

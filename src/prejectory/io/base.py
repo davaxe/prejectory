@@ -1,46 +1,37 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from bisect import bisect_right
+from collections.abc import Callable
 from enum import StrEnum
-from typing import TYPE_CHECKING, Generic, Protocol, runtime_checkable
-
-from typing_extensions import TypeVar, override
+from itertools import accumulate
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol, override
 
 from prejectory.core.categories import DatasetSplit
-from prejectory.io.records import SceneRecord
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Iterator
 
     from prejectory.core.scene import Scene
-
-
-RecordT = TypeVar("RecordT", default=SceneRecord)
 
 
 class StorageBackend(StrEnum):
     """Supported persisted storage backends."""
 
-    MDS = "mds"
-    """MDS storage backend.
+    PACKED = "packed"
+    """Scene-contiguous packed files read through memory maps.
 
-    ??? warning "Extra dependencies"
-        Using MDS requires installing the `prejectory[mds]` extra:
-
-        ``sh
-        pip install prejectory[mds]
-        ``
+    Fast random access with no decoding step, or with optional per-scene zstd
+    compression. Uncompressed output requires no extra dependencies.
     """
     PICKLE = "pickle"
     """Pickle storage backend. Requires no extra dependencies."""
-    ZARR = "zarr"
-    """Chunked Zarr storage backend with random scene access."""
     NULL = "null"
     """Null storage backend that discards all data. Useful for testing."""
 
 
-class DatasetReader(ABC, Generic[RecordT]):
+class DatasetReader[RecordT](ABC):
     """Abstract base class for scene readers."""
 
     @abstractmethod
@@ -57,25 +48,39 @@ class DatasetReader(ABC, Generic[RecordT]):
         """Return a single decoded scene record."""
 
 
-class IterableDatasetReader(ABC, Generic[RecordT]):
-    """Abstract base class for iterable scene readers.
+class ConcatReader[RecordT](DatasetReader[RecordT]):
+    """Readers concatenated into one global index, in order."""
 
-    This is a specialization of `DatasetReader` for backends that support
-    streaming data without random access.
+    def __init__(self, readers: tuple[DatasetReader[RecordT], ...]) -> None:
+        self.readers: tuple[DatasetReader[RecordT], ...] = readers
+        self._ends: tuple[int, ...] = tuple(accumulate(len(reader) for reader in readers))
+        self.starts: tuple[int, ...] = (0, *self._ends[:-1])
+        """Global index of each reader's first record."""
 
-    """
-
-    @abstractmethod
-    def __iter__(self) -> Iterator[RecordT]:
-        """Iterate over decoded scene records."""
-
+    @override
     def __len__(self) -> int:
-        """Return the number of scene records, if known."""
-        msg = f"{self.__class__.__name__} does not implement __len__"
-        raise NotImplementedError(msg)
+        return self._ends[-1] if self._ends else 0
+
+    @override
+    def __iter__(self) -> Iterator[RecordT]:
+        for reader in self.readers:
+            yield from reader
+
+    @override
+    def __getitem__(self, at: int) -> RecordT:
+        reader, local = self.locate(at)
+        return self.readers[reader][local]
+
+    def locate(self, at: int) -> tuple[int, int]:
+        """Return the reader number and the index within it for global index `at`."""
+        if at < 0:
+            at += len(self)
+        if not 0 <= at < len(self):
+            raise IndexError(at)
+        reader = bisect_right(self._ends, at)
+        return reader, at - self.starts[reader]
 
 
-@runtime_checkable
 class DatasetWriter(Protocol):
     """Protocol for writing processed scenes to persisted storage."""
 
@@ -92,38 +97,8 @@ class DatasetWriter(Protocol):
         _ = self
 
 
-class WriterProvider(ABC):
-    """Provider that owns writer lifecycle for one execution run."""
-
-    @abstractmethod
-    def open_worker(self, worker_id: int) -> DatasetWriter:
-        """Create the writer used by one worker."""
-
-    def finish_final(self) -> None:
-        """Finalize dataset-wide writer state after all workers finish."""
-        _ = self
-
-
-def _noop_finish_final() -> None:
-    return
-
-
-@dataclass(frozen=True, slots=True)
-class WorkerWriterProvider(WriterProvider):
-    """Pickleable writer provider backed by top-level callables."""
-
-    create_worker: Callable[[int], DatasetWriter]
-    finalize: Callable[[], None] = _noop_finish_final
-
-    @override
-    def open_worker(self, worker_id: int) -> DatasetWriter:
-        """Create the writer used by one worker."""
-        return self.create_worker(worker_id)
-
-    @override
-    def finish_final(self) -> None:
-        """Finalize dataset-wide writer state after all workers finish."""
-        self.finalize()
+type WriterFactory = Callable[[int], DatasetWriter]
+"""Picklable callable creating the writer for one worker id (0 for sequential runs)."""
 
 
 def split_directory_name(split: DatasetSplit | str | None) -> str:
@@ -131,3 +106,15 @@ def split_directory_name(split: DatasetSplit | str | None) -> str:
     if split is None:
         return "unsplit"
     return split.value if isinstance(split, DatasetSplit) else str(split)
+
+
+def split_path(root: str | Path, split: DatasetSplit | str | None) -> Path:
+    """Return an existing split directory of an export, raising if it is missing."""
+    path = Path(root) / split_directory_name(split)
+    if not path.exists():
+        msg = f"Dataset split directory does not exist: {path}"
+        raise FileNotFoundError(msg)
+    if not path.is_dir():
+        msg = f"Dataset split path is not a directory: {path}"
+        raise NotADirectoryError(msg)
+    return path

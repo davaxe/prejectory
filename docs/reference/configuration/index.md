@@ -149,8 +149,8 @@ trajectory_schema = "canonical"
 precision = "float32"
 recenter_positions = true
 
-[defaults.output.mds]
-compression = "zstd:3"
+[defaults.output.packed]
+compression_level = 3
 
 [datasets.a43.scenes]
 horizon_frames = 80
@@ -169,6 +169,6 @@ strategy = "shuffled-time"
 ratio = { train = 0.7, val = 0.2, test = 0.1 }
 segments = 8
 
-[datasets.waymo.output.mds]
-compression = "zstd:7"
+[datasets.waymo.output.packed]
+compression_level = 7
 ```

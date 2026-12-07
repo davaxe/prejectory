@@ -12,7 +12,7 @@ authors = [
 ]
 readme = "README.md"
 license = "Apache-2.0"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 
 dependencies = [
     "numpy>=1.24.0",
@@ -23,15 +23,21 @@ dependencies = [
     "rich>=14.3.3",
 ]
 
-keywords = ["autonomous driving", "trajectory data", "data processing", "datasets", "machine learning"]
+keywords = [
+    "autonomous driving",
+    "trajectory data",
+    "data processing",
+    "datasets",
+    "machine learning",
+]
 
 classifiers = [
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Typing :: Typed",
 ]
@@ -49,37 +55,27 @@ prejectory = "prejectory.__main__:main"
 # viz = ["prejectory-viz"]
 waymo = ["protobuf>=4.25.8"]
 ad4che = ["opencv-python"]
-mds = ["mosaicml-streaming>=0.13.0"]
-zarr = ["zarr>=3.1,<4"]
+# Compressed packed output; Python 3.14+ uses the standard library instead.
+zstd = ["zstandard>=0.23; python_version < '3.14'"]
 torch = ["torch>=2.0.0"]
 pyg = ["torch>=2.0.0", "torch-geometric>=2.7.0"]
 cli = ["typer>=0.24.1"]
 
 [dependency-groups]
 test = [
-    "coverage>=7.13.5",
-    "pytest>=7.0",
-    "pytest-benchmark[histogram]>=5.1",
+  "coverage>=7.13.5",
+  "pytest>=7.0",
+  "pytest-benchmark[histogram]>=5.1",
+  "zstandard>=0.23",
 ]
 
-lint = [
-    "ruff>=0.11",
-]
+lint = ["ruff>=0.11"]
 
-typecheck = [
-    "basedpyright>=1.0.0",
-    "scipy-stubs",
-]
+typecheck = ["scipy-stubs", "ty>=1.1.0"]
 
-build = [
-    "build>=1.2.2",
-    "twine>=6.2.0",
-]
+build = ["build>=1.2.2", "twine>=6.2.0"]
 
-docs = [
-    "mkdocstrings[python]>=1.0.3",
-    "zensical>=0.0.30",
-]
+docs = ["mkdocstrings[python]>=1.0.3", "zensical>=0.0.30"]
 
 dev = [
     { include-group = "test" },
@@ -112,12 +108,7 @@ filterwarnings = [
 
 [tool.coverage.run]
 branch = true
-omit = [
-    "src/prejectory/datasets/*/protos/*.py",
-]
-
-[tool.ty.src]
-exclude =  ["*_pb2.py", "*_pb2_grpc.py", "*_pb2.pyi", "protos/*"]
+omit = ["src/prejectory/datasets/*/protos/*.py"]
 
 [tool.coverage.report]
 show_missing = true
@@ -128,6 +119,7 @@ fail_under = 50
 directory = "htmlcov"
 
 [tool.ruff]
+target-version = "py312"
 # Exclude proto compiled files from linting and formatting
 extend-exclude = ["*_pb2.py", "*_pb2_grpc.py", "*_pb2.pyi", "protos/*"]
 line-length = 100
@@ -159,8 +151,19 @@ pydocstyle = { convention = "numpy" }
 ban-relative-imports = "all"
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**/*.py" = ["D", "implicit-namespace-package", "assert", "import-private-name"]
-"examples/**/*.py" = ["D", "implicit-namespace-package", "assert", "import-private-name", "print"]
+"tests/**/*.py" = [
+    "D",
+    "implicit-namespace-package",
+    "assert",
+    "import-private-name",
+]
+"examples/**/*.py" = [
+    "D",
+    "implicit-namespace-package",
+    "assert",
+    "import-private-name",
+    "print",
+]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -169,30 +172,24 @@ skip-magic-trailing-comma = false
 [tool.ruff.lint.isort]
 split-on-trailing-comma = false
 
-[tool.basedpyright]
-pythonVersion = "3.11"
-pythonPlatform = "All"
-typeCheckingMode = "recommended"
-include = ["src", "tests"]
-exclude = [
-    "protos",
-    "**/protos",
-    "**/*_pb2.py",
-    "**/*_pb2.pyi",
-    "**/*_pb2_grpc.py",
-]
-ignore = [
-    "protos",
-    "**/protos",
-    "**/*_pb2.py",
-    "**/*_pb2.pyi",
-    "**/*_pb2_grpc.py",
-]
-reportAny = false
-reportExplicitAny = false
-reportMissingTypeStubs = false
-reportPrivateImportUsage = false
-reportUnknownMemberType = false
+[tool.ty.environment]
+python-version = "3.12"
+# Check against every platform, not only the one running ty.
+python-platform = "all"
+
+[tool.ty.src]
+include = ["src", "tests", "examples"]
+# Match generated protobuf modules and proto directories at any depth.
+exclude = ["**/*_pb2.py", "**/*_pb2_grpc.py", "**/*_pb2.pyi", "**/protos/**"]
+
+[tool.ty.rules]
+# Opt-in rules. CI runs with --error-on-warning, so these fail the build.
+missing-override-decorator = "warn"
+missing-type-argument = "warn"
+possibly-unresolved-reference = "warn"
+possibly-missing-attribute = "warn"
+possibly-missing-import = "warn"
+blanket-ignore-comment = "warn"
 
 # [tool.uv.sources]
 # prejectory-viz = { path = "../prejectory-viz", editable = true }

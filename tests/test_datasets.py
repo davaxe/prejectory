@@ -3,14 +3,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+import polars as pl
 import pytest
 
 from prejectory.config import DatasetConfigPatch, RuntimePatch
 from prejectory.datasets import DatasetDescriptor, get_dataset, list_datasets
 from prejectory.datasets.registry import dataset_id_for_name, dataset_names_by_id
+from prejectory.datasets.shared.nuscenes_style_loader import select_sample_ego_positions
 from prejectory.io import StorageBackend
 from prejectory.processing.screening.agent import AgentRequireFrames
-from prejectory.runtime import ExecutionRequest, resolve_request
+from prejectory.runtime import ExecutionRequest
+from prejectory.runtime import plan as plan_request
 from prejectory.runtime.types import build_loader_plan
 from tests.support import demo_descriptor
 from tests.support_integration import assert_plan_scene_outputs
@@ -110,7 +113,7 @@ def test_dataset_raw_data_processing(
         limit=case.max_scenes * case.scene_step + case.scene_start,
         include_map=jobs == 1,
     )
-    plan = resolve_request(request)
+    plan = plan_request(request)
     result = assert_plan_scene_outputs(
         plan,
         artifact_dir=artifact_dir / case.dataset if jobs == 1 else None,
@@ -127,7 +130,7 @@ def test_datasets_mocked_registry_smoke(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("prejectory.runtime.api.get_dataset", lambda _: demo_descriptor())  # pyright: ignore[reportUnknownArgumentType, reportUnknownLambdaType]
+    monkeypatch.setattr("prejectory.runtime.api.get_dataset", lambda _: demo_descriptor())
 
     input_dir = tmp_path / "input"
     output_dir = tmp_path / "output"
@@ -142,6 +145,49 @@ def test_datasets_mocked_registry_smoke(
         include_map=False,
         limit=2,
     )
-    plan = resolve_request(request)
+    plan = plan_request(request)
     result = assert_plan_scene_outputs(plan, dataset_name="demo")
     assert result.checked_scenes > 0
+
+
+def test_nuscenes_style_ego_pose_selection_is_deterministic() -> None:
+    timeline = pl.DataFrame({"sample_token": ["s1", "s2", "s3"], "timestamp": [100, 200, 300]})
+    sample_data = pl.DataFrame({
+        "token": ["d1", "d2", "d3", "d4", "d5", "d6", "d7"],
+        "sample_token": ["s1", "s1", "s1", "s2", "s2", "s3", "s3"],
+        "ego_pose_token": ["p1", "p2", "p3", "p4", "p5", "p6", "p7"],
+        "calibrated_sensor_token": ["cam", "lidar", "cam", "cam", "radar", "cam", "cam"],
+        "timestamp": [100, 140, 101, 230, 190, 310, 290],
+        "is_key_frame": [True, True, False, True, True, True, True],
+    })
+    ego_pose = pl.DataFrame({
+        "token": [f"p{i}" for i in range(1, 8)],
+        "translation": [[float(i), -float(i), 0.0] for i in range(1, 8)],
+    })
+    calibrated_sensor = pl.DataFrame({
+        "token": ["cam", "lidar", "radar"],
+        "sensor_token": ["CAM", "LIDAR", "RADAR"],
+    })
+    sensor = pl.DataFrame({
+        "token": ["CAM", "LIDAR", "RADAR"],
+        "channel": ["CAM_FRONT", "LIDAR_TOP", "RADAR_FRONT"],
+    })
+
+    def select(sample_data_frame: pl.DataFrame) -> dict[str, tuple[float, float]]:
+        positions = select_sample_ego_positions(
+            timeline.lazy(),
+            sample_data_frame.lazy(),
+            ego_pose.lazy(),
+            calibrated_sensor.lazy(),
+            sensor.lazy(),
+            channel="LIDAR_TOP",
+        ).collect()
+        return {row[0]: (row[1], row[2]) for row in positions.iter_rows()}
+
+    # s1: the LIDAR_TOP key frame wins over closer camera readings.
+    # s2: no LIDAR_TOP reading, so the key frame closest in time (d5, 10 later vs 30).
+    # s3: two key frames 10 from the sample; the smaller token (d6) breaks the tie.
+    expected = {"s1": (2.0, -2.0), "s2": (5.0, -5.0), "s3": (6.0, -6.0)}
+    assert select(sample_data) == expected
+    assert select(sample_data.reverse()) == expected
+    assert select(sample_data.sample(fraction=1.0, shuffle=True, seed=1)) == expected

@@ -1,1 +1,0 @@
-"""Synthetic read-performance benchmarks."""

@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, ClassVar, Generic, Self
+from typing import TYPE_CHECKING, ClassVar, Self
 
 from pydantic import BaseModel, ConfigDict
 
-from prejectory.core.typing import SourceId, SourceT
 from prejectory.processing.maps import MapReference
 
 if TYPE_CHECKING:
@@ -15,6 +14,9 @@ if TYPE_CHECKING:
 
     from prejectory.config.models import DatasetConfig
     from prejectory.core.categories import DatasetSplit
+
+
+type SourceId = str | int
 
 
 @dataclass(slots=True, frozen=True)
@@ -28,7 +30,7 @@ class LoadedSourceFrame:
 
 
 @dataclass(slots=True, frozen=True)
-class DatasetSource(Generic[SourceT]):
+class DatasetSource[SourceT]:
     """Lightweight unit of raw input that yields one or more scenes."""
 
     identifier: SourceId

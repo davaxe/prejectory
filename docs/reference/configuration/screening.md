@@ -347,42 +347,6 @@ All agent rules may optionally define:
 | `selector` | `table` | Optional category selector. | `none` |
 | `tolerance` | `table` | Optional scene-level tolerance for invalid agents. | `none` |
 
-### `rule = "min_consecutive_frames"`
-
-| Key | Type | Description | Default |
-|---|---|---|---|
-| `rule` | `"min_consecutive_frames"` | Require a minimum longest consecutive run per agent. | `required` |
-| `minimum` | `int` | Minimum longest consecutive run. | `required` |
-| `selector` | `table` | Optional category selector. | `none` |
-| `tolerance` | `table` | Optional scene-level tolerance for invalid agents. | `none` |
-
-### `rule = "starts_by_frame"`
-
-| Key | Type | Description | Default |
-|---|---|---|---|
-| `rule` | `"starts_by_frame"` | Require the agent to appear by a relative frame. | `required` |
-| `frame` | `int` | Relative frame. | `required` |
-| `selector` | `table` | Optional category selector. | `none` |
-| `tolerance` | `table` | Optional scene-level tolerance for invalid agents. | `none` |
-
-### `rule = "ends_after_frame"`
-
-| Key | Type | Description | Default |
-|---|---|---|---|
-| `rule` | `"ends_after_frame"` | Require the agent to remain through a relative frame. | `required` |
-| `frame` | `int` | Relative frame. | `required` |
-| `selector` | `table` | Optional category selector. | `none` |
-| `tolerance` | `table` | Optional scene-level tolerance for invalid agents. | `none` |
-
-### `rule = "min_span"`
-
-| Key | Type | Description | Default |
-|---|---|---|---|
-| `rule` | `"min_span"` | Require a minimum span from first to last frame. | `required` |
-| `minimum` | `int` | Minimum span in frames. | `required` |
-| `selector` | `table` | Optional category selector. | `none` |
-| `tolerance` | `table` | Optional scene-level tolerance for invalid agents. | `none` |
-
 ### `rule = "min_distance"`
 
 | Key | Type | Description | Default |

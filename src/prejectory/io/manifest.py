@@ -11,7 +11,7 @@ from typing import Any, cast
 
 from prejectory.core.errors import ManifestCompatibilityError
 
-FORMAT_VERSION: int = 3
+FORMAT_VERSION: int = 4
 MANIFEST_FILENAME: str = "manifest.json"
 logger = logging.getLogger(__name__)
 
@@ -73,11 +73,6 @@ class DatasetManifest:
     """Manifest schema version used for compatibility checks."""
     dataset_names: tuple[str, ...] = ()
     """Dataset names indexed by the integer dataset ids stored in records."""
-
-    payload_format: str = "prejectory.scene"
-    """Record encoding identifier used for reader compatibility checks."""
-    payload_version: int = 1
-    """Version of the payload format, independent of the manifest schema."""
     split_counts: dict[str, int] = field(default_factory=dict)
     """Available output partitions and their committed record counts."""
 
@@ -88,9 +83,6 @@ class DatasetManifest:
 
     def __post_init__(self) -> None:
         """Validate temporal manifest fields."""
-        if not self.payload_format.strip() or self.payload_version < 1:
-            msg = "Payload format must be named and its version positive."
-            raise ValueError(msg)
         if any(name not in {"unsplit", "train", "val", "test"} for name in self.split_counts):
             msg = "Manifest contains an unknown output split."
             raise ValueError(msg)
@@ -111,10 +103,6 @@ class DatasetManifest:
                 msg = "Invalid effective prediction bounds in manifest."
                 raise ValueError(msg)
 
-    def to_json_dict(self) -> dict[str, Any]:
-        """Return a JSON-serializable representation of the manifest."""
-        return asdict(self)
-
     @classmethod
     def from_json_dict(cls, payload: dict[str, Any]) -> DatasetManifest:
         """Create a manifest from previously serialized JSON data."""
@@ -125,17 +113,13 @@ class DatasetManifest:
             dataset=str(payload["dataset"]),
             format_version=format_version,
             storage_backend=str(payload["storage_backend"]),
-            payload_format=str(payload["payload_format"]),
-            payload_version=int(payload["payload_version"]),
             split_counts=dict(payload["split_counts"]),
             prejectory_version=str(payload["prejectory_version"]),
-            source_trajectory_schema=str(
-                payload.get("source_trajectory_schema", payload["trajectory_schema"]),
-            ),
+            source_trajectory_schema=str(payload["source_trajectory_schema"]),
             source_trajectory_schema_fields=tuple(payload["source_trajectory_schema_fields"]),
             trajectory_schema=str(payload["trajectory_schema"]),
             trajectory_schema_fields=tuple(payload["trajectory_schema_fields"]),
-            derived_features=tuple(payload.get("derived_features", ())),
+            derived_features=tuple(payload["derived_features"]),
             feature_columns=tuple(payload["feature_columns"]),
             horizon_frames=int(payload["horizon_frames"]),
             precision=str(payload["precision"]),
@@ -144,7 +128,7 @@ class DatasetManifest:
             sample_time=float(payload["sample_time"]),
             original_sample_time=float(payload["original_sample_time"]),
             prediction_task=_parse_prediction_task(payload.get("prediction_task")),
-            dataset_names=tuple(payload.get("dataset_names", (payload["dataset"],))),
+            dataset_names=tuple(payload["dataset_names"]),
         )
 
 
@@ -194,7 +178,7 @@ def write_manifest(root: str | Path, manifest: DatasetManifest) -> None:
     root.mkdir(parents=True, exist_ok=True)
     logger.debug("Writing manifest", extra={"root": str(root), "format_version": FORMAT_VERSION})
     _ = manifest_path(root).write_text(
-        json.dumps(manifest.to_json_dict(), indent=2),
+        json.dumps(asdict(manifest), indent=2),
         encoding="utf-8",
     )
 

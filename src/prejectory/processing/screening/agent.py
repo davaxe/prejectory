@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal, override
 
 import polars as pl
 from pydantic import Field, model_validator
-from typing_extensions import override
 
+from prejectory.processing.columns import FRAME, X, Y
 from prejectory.processing.screening.base import (
     AgentCategorySelector,
     AgentCheckRuleBase,
@@ -31,7 +31,7 @@ class MinDistance(AgentCheckRuleBase):
 
     @override
     def predicate_expr(self, ctx: ScreeningContext) -> pl.Expr:
-        x, y = pl.col(ctx.columns.require("x")), pl.col(ctx.columns.require("y"))
+        x, y = pl.col(X), pl.col(Y)
         dx, dy = x - x.shift(1), y - y.shift(1)
         step_distance = (dx.pow(2) + dy.pow(2)).sqrt()
         return ctx.over_agent_window(step_distance.sum()) >= self.minimum
@@ -117,7 +117,7 @@ class AgentMaxMissingFrames(AgentCheckRuleBase):
     def predicate_expr(self, ctx: ScreeningContext) -> pl.Expr:
         """Return the per-agent pass expression for the missing-frame budget."""
         scene_length = ctx.scene_length()
-        agent_length = ctx.over_agent_window(pl.col(ctx.columns.frame).n_unique())
+        agent_length = ctx.over_agent_window(pl.col(FRAME).n_unique())
         missing_frames = scene_length - agent_length
         return missing_frames <= self.maximum
 
@@ -131,77 +131,10 @@ class MaxGap(AgentCheckRuleBase):
     @override
     def predicate_expr(self, ctx: ScreeningContext) -> pl.Expr:
         """Return the per-agent pass expression for the maximum frame gap."""
-        frame_col = pl.col(ctx.columns.frame)
+        frame_col = pl.col(FRAME)
         gaps = frame_col - frame_col.shift(1) - 1
         max_gap = ctx.over_agent_window(gaps.max())
         return max_gap <= self.maximum
-
-
-class MinConsecutiveFrames(AgentCheckRuleBase):
-    """Require a minimum longest consecutive run per agent."""
-
-    rule: Literal["min_consecutive_frames"] = Field(
-        "min_consecutive_frames",
-        repr=False,
-        init=False,
-    )
-    minimum: int = Field(ge=1)
-
-    @override
-    def predicate_expr(self, ctx: ScreeningContext) -> pl.Expr:
-        """Return the per-agent pass expression for the longest consecutive run."""
-        frame_col = pl.col(ctx.columns.frame)
-        prev_frame = frame_col.shift(1)
-        frame_diff = frame_col - prev_frame
-        new_run = prev_frame.is_null() | (frame_diff != 1)
-        row_idx = ctx.over_agent_window(frame_col.cum_count())
-        run_start_idx = ctx.over_agent_window(
-            pl.when(new_run).then(row_idx).otherwise(None).forward_fill(),
-        )
-        streak_len = row_idx - run_start_idx + 1
-        longest_run = ctx.over_agent_window(streak_len.max())
-        return longest_run >= self.minimum
-
-
-class StartsByFrame(AgentCheckRuleBase):
-    """Require each retained agent to start by a specific relative frame."""
-
-    frame: int = Field(ge=0)
-    rule: Literal["starts_by_frame"] = Field("starts_by_frame", repr=False, init=False)
-
-    @override
-    def predicate_expr(self, ctx: ScreeningContext) -> pl.Expr:
-        """Return the per-agent pass expression for the first observed frame."""
-        first_frame = ctx.over_agent_window(pl.col(ctx.columns.frame).min())
-        return first_frame <= self.frame
-
-
-class EndsAfterFrame(AgentCheckRuleBase):
-    """Require each retained agent to end after a specific relative frame."""
-
-    rule: Literal["ends_after_frame"] = Field("ends_after_frame", repr=False, init=False)
-    frame: int = Field(ge=0)
-
-    @override
-    def predicate_expr(self, ctx: ScreeningContext) -> pl.Expr:
-        """Return the per-agent pass expression for the last observed frame."""
-        last_frame = ctx.over_agent_window(pl.col(ctx.columns.frame).max())
-        return last_frame >= self.frame
-
-
-class MinSpan(AgentCheckRuleBase):
-    """Require a minimum span between the first and last frame of each retained agent."""
-
-    rule: Literal["min_span"] = Field("min_span", repr=False, init=False)
-    minimum: int = Field(ge=1)
-
-    @override
-    def predicate_expr(self, ctx: ScreeningContext) -> pl.Expr:
-        """Return the per-agent pass expression for the minimum frame span."""
-        first_frame = ctx.over_agent_window(pl.col(ctx.columns.frame).min())
-        last_frame = ctx.over_agent_window(pl.col(ctx.columns.frame).max())
-        span = last_frame - first_frame + 1
-        return span >= self.minimum
 
 
 def invalid_agent_tolerance_expr(
@@ -242,17 +175,13 @@ def passing_requirement_expr(
     )
 
 
-AgentCheckRule = Annotated[
+type AgentCheckRule = Annotated[
     MinDistance
     | AgentMaxMissingFrames
     | AgentRequireFrames
     | AgentRequireWindow
     | MinObservations
-    | MaxGap
-    | MinConsecutiveFrames
-    | StartsByFrame
-    | EndsAfterFrame
-    | MinSpan,
+    | MaxGap,
     Field(discriminator="rule"),
 ]
 """Discriminated union of executable agent-scoped screening rule types.
@@ -267,11 +196,7 @@ __all__ = [
     "AgentMaxMissingFrames",
     "AgentRequireFrames",
     "AgentRequireWindow",
-    "EndsAfterFrame",
     "MaxGap",
-    "MinConsecutiveFrames",
     "MinDistance",
     "MinObservations",
-    "MinSpan",
-    "StartsByFrame",
 ]
