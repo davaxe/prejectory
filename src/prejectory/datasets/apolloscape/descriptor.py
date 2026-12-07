@@ -28,7 +28,7 @@ DATASET_DESCRIPTOR = DatasetDescriptor(
     tasks={"benchmark": benchmark_task(_DEFAULT_CONFIG.scenes, prediction_origin=4)},
     default_task="benchmark",
     native_schema=ApolloScapeLoader.native_trajectory_schema(),
-    split_support=DatasetSplitSupport(scene=True, source=True),
+    split_support=DatasetSplitSupport(source=True),
     temporal_support=temporal_support(
         source_unit="recording",
         min_frames=37,

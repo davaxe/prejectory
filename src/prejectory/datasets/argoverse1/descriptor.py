@@ -48,7 +48,7 @@ DATASET_DESCRIPTOR = DatasetDescriptor(
     supported_native_splits=_NATIVE_SPLITS,
     loader_options_model=Argoverse1LoaderOptions,
     map_provider_factory=_open_argoverse1_resources,
-    split_support=DatasetSplitSupport(scene=True),
+    split_support=DatasetSplitSupport(),
     feature_support=DatasetFeatureSupport(map=True),
     temporal_support=temporal_support(
         source_unit="scenario",

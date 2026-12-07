@@ -1,7 +1,7 @@
 # Reading data
 
 `prejectory` readers expose one common in-memory record model across storage backends. This means
-you can switch between `pickle`, `mds`, and `zarr` without changing your downstream scene-processing code.
+you can switch between `packed` and `pickle` without changing your downstream scene-processing code.
 
 ## Reader model
 
@@ -36,9 +36,9 @@ forecast = record.forecast()  # Uses the record's prediction task.
 
 Omit `split` to read all partitions, or use `split="train"`, `"val"`, `"test"`, or `"unsplit"`.
 Missing paths and unknown partitions raise errors; an existing empty partition has length zero.
-Both iteration and integer indexing (including negative indices) are supported. MDS iteration
-preserves backend worker partitioning. Use the backend-specific readers below for remote streams
-or advanced backend settings; their default `split=None` continues to mean `unsplit/`.
+Both iteration and integer indexing (including negative indices) are supported. The
+backend-specific readers below skip manifest validation; their default `split=None` means
+`unsplit/`.
 
 Forecast views share their arrays with the original record. To override bounds, use
 `record.forecast(PredictionBounds(origin, end))`, with half-open bounds in stored frames.
@@ -47,22 +47,27 @@ forecast records use `history_mask` and `future_mask`.
 
 Only open trusted pickle exports: unpickling can execute code.
 
-## Read from Zarr output
-
-Install the Zarr extra before using the reader: `pip install prejectory[zarr]`.
+## Read from packed output
 
 <!-- no-validate -->
 ```python
 from pathlib import Path
-from prejectory.io.readers import ZarrReader
+from prejectory.io.readers import PackedReader
 
-reader = ZarrReader(Path("output"), split="train")
+reader = PackedReader(Path("output"), split="train")
 scene = reader[0]
 print(scene.features.shape, scene.map_edge_indices.shape)
 ```
 
-The reader combines all worker shards in the selected split and supports
-integer and negative indexing.
+The reader combines all worker part files in the selected split and supports
+integer and negative indexing. Part files are memory-mapped, so opening a
+reader only loads a small index, and each read touches one scene.
+
+Arrays are read-only: uncompressed scenes are views straight into the mapped
+file, and compressed scenes are views into a buffer decompressed for that one
+read. Copy an array before modifying it; the Torch and PyG adapters copy by
+default. Reading compressed exports on Python before 3.14 needs the
+`prejectory[zstd]` extra.
 
 ## Read the manifest first
 
@@ -113,50 +118,55 @@ For unsplit exports, use `split=None` (the default), which reads from `unsplit/`
 Built-in datasets also provide `dataset_id`; custom registered datasets may use
 `dataset_id = None`, in which case the manifest's `dataset` field is authoritative.
 
-## Read from MDS output
+## Combine datasets
 
-!!! warning "MDS requires extra dependencies"
-    Install the MDS extra before using MDS readers: `pip install prejectory[mds]`.
+[`MixedDataset`](../reference/api/io/index.md#prejectory.io.MixedDataset) puts several
+exports behind one index. Call `mix.sampler()` to create a sampler that chooses
+which records each epoch visits. Pass weights or counts in dataset source order.
 
-<!-- no-validate -->
-```python
-from pathlib import Path
-from prejectory.io.readers import MDSReader
+- `weights` divides the whole epoch in proportion to the weights. For example,
+  `weights=[3, 1]` gives a 75/25 split, up to rounding, regardless of the datasets' sizes.
+  A zero weight skips that source. Set `epoch_size` to control the total number of
+  samples, or omit it to use the combined size of the positively weighted sources.
+- `counts` sets the exact number of samples for each source. Use it on its own.
+  The sum of the counts determines the epoch size.
+- With both options omitted, the sampler visits each record once per epoch.
 
-reader = MDSReader(path=Path("output"), split="train")
-
-print(len(reader))
-scene = reader[0]
-print(scene.features.shape, scene.valid_mask.shape)
-```
-
-For unsplit exports, use `split=None` (default), which reads from `unsplit/`.
-
-Mosaic streams can be combined directly. Prediction bounds travel with each row, so shuffling does
-not lose the task boundary:
+When a source's count exceeds its size, the sampler takes enough full passes to
+cover most of the count, then draws a distinct random subset for the remainder.
+For example, 250 samples from a source of 100 records takes two full passes and
+50 distinct extra records.
 
 <!-- no-validate -->
 ```python
-from streaming import Stream
-from prejectory.io.readers import MDSReader
+from torch.utils.data import DataLoader
 
-reader = MDSReader(
-    streams=[
-        Stream(local="processed/argoverse1", split="train"),
-        Stream(local="processed/eth", split="train"),
-    ],
+from prejectory.io import MixedDataset, MixSource
+from prejectory.io.adapters import TorchForecastDataset
+
+mix = MixedDataset([
+    MixSource("processed/argoverse2", split="train"),
+    MixSource("processed/eth", split="train"),
+])
+sampler = mix.sampler(weights=[3, 1], epoch_size=20_000, seed=0)
+loader = DataLoader(
+    TorchForecastDataset(mix),
+    sampler=sampler,
     batch_size=32,
-    shuffle=True,
+    collate_fn=list,
 )
 
-sample = next(iter(reader)).forecast()
+for epoch in range(10):
+    sampler.set_epoch(epoch)
+    for batch in loader:
+        ...
 ```
 
-Fully resident, uncompressed local MDS streams use synchronous reads while Mosaic
-continues to plan sampling, shuffling, epochs and worker partitions. Remote streams,
-compressed shards and readers with a cache limit retain background shard preparation.
-Pass `local_iteration=False` to `MDSReader` to use background preparation for local
-streams too. Existing exports work without reprocessing.
+The sampler shuffles all sources together using `seed` and the epoch number.
+A source can also be a reader, such as a `PackedReader` for one split.
+
+Prediction bounds travel with each record, so datasets with different task
+definitions keep their own bounds when mixed.
 
 ## Torch and PyG adapters
 
@@ -170,9 +180,9 @@ On top of the readers, `prejectory` provides optional adapters:
 
 Use these when your training stack expects framework-native dataset objects.
 
-Forecast adapters use the bounds stored in each row, including when Mosaic combines and shuffles
-streams with different task definitions. Explicit bounds replace row metadata when training all
-streams with one common task:
+Forecast adapters use the bounds stored in each record, including when
+`MixedDataset` combines datasets with different task definitions. Explicit
+bounds replace record metadata when training all datasets with one common task:
 
 <!-- no-validate -->
 ```python
@@ -186,10 +196,10 @@ common_task = HeteroForecastDataset(reader, bounds=PredictionBounds(20, 50))
 ## Choosing a reader setup
 
 - Use `open_dataset()` for ordinary local exports with manifest validation.
-
+- Use `MixedDataset` and its `sampler()` method to train on several datasets at once.
+- Use [`PackedReader`](../reference/api/io/readers.md#prejectory.io.readers.PackedReader) for fast
+  random access to one split without a manifest.
 - Use [`PickleReader`](../reference/api/io/readers.md#prejectory.io.readers.PickleReader) for simple local
   workflows and easy inspection.
-- Use [`MDSReader`](../reference/api/io/readers.md#prejectory.io.readers.MDSReader) for larger-scale or
-  streaming-oriented training pipelines.
 - Keep reader-side code backend-neutral by depending on the shared
   [`SceneRecord`](../reference/api/io/index.md#prejectory.io.SceneRecord) contract.

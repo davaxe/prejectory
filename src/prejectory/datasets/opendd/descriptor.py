@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from prejectory.config.models import DatasetConfig, FullMapExtraction, MapConfig
 from prejectory.datasets.opendd.loader import OpenDDLoader
-from prejectory.datasets.opendd.maps import OpenDDMapProvider
+from prejectory.datasets.opendd.maps import OpenDDMapBuilder
 from prejectory.datasets.registry import (
     DatasetDescriptor,
     DatasetFeatureSupport,
@@ -16,9 +16,10 @@ from prejectory.datasets.shared.presets import (
     temporal_support,
 )
 from prejectory.datasets.shared.resources import map_provider_resources_factory
+from prejectory.processing.maps import FileMapProvider
 
 _opendd_resources = map_provider_resources_factory(
-    create=lambda _root, map_config: OpenDDMapProvider(map_config),
+    create=lambda _root, map_config: FileMapProvider(map_config, OpenDDMapBuilder),
 )
 
 _DEFAULT_CONFIG = DatasetConfig(
@@ -40,7 +41,7 @@ DATASET_DESCRIPTOR = DatasetDescriptor(
     default_task="benchmark",
     native_schema=OpenDDLoader.native_trajectory_schema(),
     feature_support=DatasetFeatureSupport(map=True),
-    split_support=DatasetSplitSupport(scene=True, source=True, time_block=True),
+    split_support=DatasetSplitSupport(source=True, time_block=True),
     temporal_support=temporal_support(
         source_unit="recording",
         min_frames=456,

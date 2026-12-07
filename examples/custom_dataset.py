@@ -18,7 +18,8 @@ from prejectory.datasets import DatasetDescriptor, register_dataset
 from prejectory.datasets.shared.presets import benchmark_task
 from prejectory.processing.loading import DatasetSource, LoadedSourceFrame, SceneLoader
 from prejectory.processing.loading.models import NoLoaderOptions
-from prejectory.runtime import ExecutionRequest, resolve_request
+from prejectory.runtime import ExecutionRequest
+from prejectory.runtime import plan as plan_request
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -100,7 +101,7 @@ if __name__ == "__main__":
         input_dir=Path(),
         output_dir=Path("./output"),
     )
-    plan = resolve_request(request)
+    plan = plan_request(request)
     # Inspect that the plan matches expectations
     print(f"dataset: {plan.dataset}")
     print(f"input: {plan.input_dir}")

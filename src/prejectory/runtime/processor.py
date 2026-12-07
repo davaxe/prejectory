@@ -1,16 +1,15 @@
 # ruff: file-ignore[private-member-access] - Internal plan/config consumers.
-# pyright: reportPrivateUsage=false
 """Runtime DatasetSource processing and scene materialization."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from prejectory.core.categories import DatasetSplit
 from prejectory.core.errors import SplitAssignmentError
 from prejectory.core.scene import Scene
-from prejectory.processing.columns import TrajectoryColumns
 from prejectory.processing.loading.assigner import StatelessWeightedAssigner
 from prejectory.processing.maps import MapReference, bind_map_provider
 from prejectory.processing.models import SplitAssignmentPlan, TrajectoryPipelinePlan
@@ -32,19 +31,10 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, slots=True)
-class SceneIdentifier:
-    """Stable identifier for one candidate scene within a DatasetSource."""
-
-    source_identifier: object
-    source_local_scene_index: int
-
-
-@dataclass(frozen=True, slots=True)
 class SceneCandidate:
     """Runtime scene candidate produced from one processed DatasetSource frame."""
 
     source: DatasetSource[Any]
-    stable_identifier: SceneIdentifier
     frame: pl.DataFrame
     passes_screening: bool
     cleanup_stats: CleanupSceneStats | None = None
@@ -72,10 +62,10 @@ class SplitAssigner:
         self,
         *,
         source: DatasetSource[Any],
-        stable_identifier: SceneIdentifier,
+        scene_index: int,
         frame: pl.DataFrame,
     ) -> DatasetSplit | None:
-        """Assign split to scene candidate."""
+        """Assign a split to the `scene_index`-th candidate scene of `source`."""
         if self.request is None:
             return None
 
@@ -83,7 +73,7 @@ class SplitAssigner:
             case "time" | "shuffled-time":
                 return self._resolve_time_split(frame)
             case "scene":
-                return self._resolve_scene_split(source, stable_identifier)
+                return self._resolve_scene_split(source, scene_index)
             case "source":
                 return self._resolve_source_split(source)
             case "preserve-native":
@@ -107,15 +97,12 @@ class SplitAssigner:
     def _resolve_scene_split(
         self,
         source: DatasetSource[Any],
-        stable_identifier: SceneIdentifier,
+        scene_index: int,
     ) -> DatasetSplit | None:
         if self._weighted_assigner is None:
             return None
 
-        return self._weighted_assigner.assign(
-            stable_identifier.source_local_scene_index,
-            str(source.identifier),
-        )
+        return self._weighted_assigner.assign(scene_index, str(source.identifier))
 
     def _resolve_source_split(self, source: DatasetSource[Any]) -> DatasetSplit | None:
         if self._weighted_assigner is None:
@@ -176,49 +163,35 @@ class RuntimeProcessor:
 
     def iter_candidates(self, source: DatasetSource[Any]) -> Iterable[SceneCandidate]:
         """Iterate scene candidates for one DatasetSource."""
-        source_local_scene_index = 0
-
+        scene_index = 0
         for data in self.loader.load_source(source):
             effective_source = self._effective_source(source, data)
             stages = self._processing_stages_for_loader()
 
             for candidate_frame in stages.iter_prescreen_frames(data.frame):
-                stable_identifier = SceneIdentifier(
-                    source_identifier=effective_source.identifier,
-                    source_local_scene_index=source_local_scene_index,
-                )
                 screening = stages.screen(candidate_frame)
-
+                candidate = partial(
+                    SceneCandidate,
+                    source=effective_source,
+                    cleanup_stats=screening.cleanup,
+                    map_reference=data.map_reference,
+                    passed_agent_ids=screening.passed_agent_ids,
+                    ego_agent_id=data.ego_agent_id,
+                )
                 if not screening.passes_scene:
-                    yield SceneCandidate(
-                        source=effective_source,
-                        stable_identifier=stable_identifier,
-                        frame=screening.frame,
-                        passes_screening=False,
-                        cleanup_stats=screening.cleanup,
-                        map_reference=data.map_reference,
-                        passed_agent_ids=screening.passed_agent_ids,
-                        ego_agent_id=data.ego_agent_id,
-                    )
+                    yield candidate(frame=screening.frame, passes_screening=False)
                 else:
                     for output_frame in stages.iter_output_frames(screening.frame):
-                        split_assignment = self.split_assigner.assign(
-                            source=effective_source,
-                            stable_identifier=stable_identifier,
-                            frame=output_frame,
-                        )
-                        yield SceneCandidate(
-                            source=effective_source,
-                            stable_identifier=stable_identifier,
+                        yield candidate(
                             frame=output_frame,
                             passes_screening=True,
-                            cleanup_stats=screening.cleanup,
-                            map_reference=data.map_reference,
-                            passed_agent_ids=screening.passed_agent_ids,
-                            split_assignment=split_assignment,
-                            ego_agent_id=data.ego_agent_id,
+                            split_assignment=self.split_assigner.assign(
+                                source=effective_source,
+                                scene_index=scene_index,
+                                frame=output_frame,
+                            ),
                         )
-                source_local_scene_index += 1
+                scene_index += 1
 
     def materialize(self, candidate: SceneCandidate, scene_number: int) -> Scene:
         """Materialize one scene from candidate."""
@@ -251,9 +224,7 @@ class RuntimeProcessor:
             screening=self.loader.screening_config,
             assignment=self.split_assigner.request,
         )
-        columns = TrajectoryColumns.from_schema(self.loader.native_trajectory_schema())
-
-        self._processing_stages = build_trajectory_processing_stages(plan, columns=columns)
+        self._processing_stages = build_trajectory_processing_stages(plan)
         return self._processing_stages
 
     def _resolve_scene_map(

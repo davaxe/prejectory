@@ -2,6 +2,46 @@
 
 ## Unreleased — Python API simplification
 
+- Cleanup (breaking):
+  - Remove `CleanupSummary`/`CleanupRemovalSummary` and `ExecutionResult.cleanup_summary`,
+    `scene_limit`, and `elapsed_time_seconds`; cleanup totals remain in `result.stats.cleanup`.
+  - Keep `plan` and `run` as the only runtime entry points; remove `resolve_request`,
+    `execute_request`, and `execute_plan`.
+  - Remove `MapGraph.node_types` and the always-one `map_node_types` record field. The packed
+    format version is now 2 and the manifest format version 4; regenerate existing exports.
+  - Remove the iterable reader and adapter classes, the `null` backend module (the `null`
+    backend itself remains), the `show-config` and `split-support` CLI commands (`process --plan`
+    now prints the resolved config; `inspect` shows split support), the `visualization`
+    placeholder module, and the `starts_by_frame`, `ends_after_frame`, `min_span`, and
+    `min_consecutive_frames` screening rules.
+- Fixes:
+  - Per-feature `PathFeature.min_distance` overrides are now honoured by the map compiler, so
+    small regulatory and crosswalk polygons (Argoverse 1, nuScenes, VoD, Waymo) are no longer
+    thinned with the global `map.min_distance`.
+  - Argoverse 2 maps now resolve on Windows (map keys were compared with mismatched separators).
+  - Waymo sources use the full shard file name as identifier, so `scene` split assignment is no
+    longer correlated across shards.
+  - INTERACTION map keys strip the split suffix exactly, source counts match iteration, and
+    scenes are emitted in a stable order; Argoverse 1/2 scenes are also emitted in a stable order.
+  - NGSIM (I-80, US-101) lane borders no longer depend on polars' multithreaded row order,
+    which could scramble the point order along a border.
+  - Parallel progress counters use 64-bit integers.
+  - `task = "none"` is accepted in profiles as well as dataset entries.
+  - Built-in dataset ids are pinned explicitly, so adding a dataset can no longer renumber the
+    ids stored in existing exports.
+
+- Add the `packed` storage backend: each scene is one contiguous block in worker part files,
+  read through memory maps, with optional per-scene zstd compression via
+  `output.packed.compression_level`. Compression uses `compression.zstd` on Python 3.14+ and the
+  new `zstd` extra before that.
+- Add `MixedDataset`, `MixSource`, and `MixedSampler` for training on several exports at once,
+  with relative `weights` and an optional `epoch_size`, or exact per-source `counts`.
+  `MixedSampler` supports seeded shuffling.
+- Remove the `mds` and `zarr` backends, `MDSReader`, `ZarrReader`, their output configuration
+  (`output.mds`, `output.zarr`), and the `mds` and `zarr` extras. Use `packed` instead, and
+  `MixedDataset` in place of combined Mosaic streams. Existing MDS and Zarr exports must be
+  regenerated.
+
 - Remove the Lyft Level 5 integration and its optional dependencies because the dataset is no
   longer publicly available.
 - Add `prejectory.plan`, `run`, and manifest-aware `open_dataset`.

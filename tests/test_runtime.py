@@ -1,5 +1,4 @@
 # ruff: file-ignore[private-member-access] - Internal plan/config consumers.
-# pyright: reportPrivateUsage=false
 from __future__ import annotations
 
 import sys
@@ -25,10 +24,10 @@ from prejectory.datasets import (
 )
 from prejectory.datasets.registry import _REGISTRY, dataset_names_by_id
 from prejectory.io import PredictionBounds, StorageBackend, read_manifest
-from prejectory.io.backends.null import NullWriter
-from prejectory.io.base import WorkerWriterProvider
+from prejectory.io.backends.provider import NullWriter
 from prejectory.processing.screening.agent import AgentRequireFrames
-from prejectory.runtime import ExecutionRequest, execute_request, resolve_request
+from prejectory.runtime import ExecutionRequest, run
+from prejectory.runtime import plan as plan_request
 from prejectory.runtime.executor import open_executor
 from prejectory.runtime.processor import RuntimeProcessor
 from tests.support import (
@@ -120,10 +119,10 @@ def _create_tracking_writer(output_dir: Path, worker_id: int) -> TrackingWriter:
     return TrackingWriter(output_dir / f"worker-{worker_id}.txt")
 
 
-def test_resolve_request_builds_plan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_plan_builds_plan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _patch_get_demo_descriptor(monkeypatch)
 
-    plan = resolve_request(_request(tmp_path, include_map=False))
+    plan = plan_request(_request(tmp_path, include_map=False))
 
     assert plan.dataset == "demo"
     assert plan.storage_backend == StorageBackend.NULL
@@ -134,17 +133,17 @@ def test_resolve_request_builds_plan(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert plan.effective_prediction_bounds == PredictionBounds(2, 3)
 
 
-def test_resolve_request_rejects_unknown_backend(
+def test_plan_rejects_unknown_backend(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _patch_get_demo_descriptor(monkeypatch)
 
     with pytest.raises(UnsupportedStorageBackendError, match="Unsupported storage backend"):
-        _ = resolve_request(_request(tmp_path, storage_backend="bad-backend"))
+        _ = plan_request(_request(tmp_path, storage_backend="bad-backend"))
 
 
-def test_resolve_request_rejects_lane_change(
+def test_plan_rejects_lane_change(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -159,10 +158,10 @@ persist = 3
     )
 
     with pytest.raises(ConfigurationError, match="does not support lane-change sampling"):
-        _ = resolve_request(_request(tmp_path, config=config_path))
+        _ = plan_request(_request(tmp_path, config=config_path))
 
 
-def test_resolve_request_requires_window_for_lane_change(
+def test_plan_requires_window_for_lane_change(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -184,10 +183,10 @@ persist = 3
     )
 
     with pytest.raises(ConfigurationError, match="requires window sampling"):
-        _ = resolve_request(_request(tmp_path, config=config_path))
+        _ = plan_request(_request(tmp_path, config=config_path))
 
 
-def test_resolve_request_rejects_long_window(
+def test_plan_rejects_long_window(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -202,7 +201,7 @@ def test_resolve_request_rejects_long_window(
     _patch_descriptor(monkeypatch, descriptor)
 
     with pytest.raises(ConfigurationError, match="supports windows up to 2 source frames"):
-        _ = resolve_request(_request(tmp_path))
+        _ = plan_request(_request(tmp_path))
 
 
 def test_resampling_recomputes_native_kinematics(
@@ -211,7 +210,7 @@ def test_resampling_recomputes_native_kinematics(
 ) -> None:
     descriptor = stale_kinematics_demo_descriptor()
     _patch_descriptor(monkeypatch, descriptor)
-    plan = resolve_request(_request(tmp_path, dataset=descriptor.name))
+    plan = plan_request(_request(tmp_path, dataset=descriptor.name))
     assert plan.effective_prediction_bounds == PredictionBounds(1, 2)
     loader = descriptor.build_loader(root=plan.input_dir, request=plan._loader)
     processor = RuntimeProcessor.from_plan(plan, loader)
@@ -228,7 +227,7 @@ def test_resampling_recomputes_native_kinematics(
     assert set(plan.manifest().derived_features) == {"vx", "vy", "ax", "ay", "yaw"}
 
 
-def test_resolve_request_rejects_window_policy(
+def test_plan_rejects_window_policy(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -255,21 +254,21 @@ policy = "partial"
     )
 
     with pytest.raises(ConfigurationError, match="does not support window policy 'partial'"):
-        _ = resolve_request(_request(tmp_path, config=config_path))
+        _ = plan_request(_request(tmp_path, config=config_path))
 
 
-def test_execute_request_surfaces_unknown_dataset(tmp_path: Path) -> None:
+def test_run_surfaces_unknown_dataset(tmp_path: Path) -> None:
     request = _request(tmp_path, dataset="this-dataset-does-not-exist")
 
     with pytest.raises(DatasetNotFoundError):
-        _ = execute_request(request)
+        _ = run(request)
 
 
-def test_execute_request_writes_manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_run_writes_manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _patch_get_demo_descriptor(monkeypatch)
 
     request = _request(tmp_path)
-    result = execute_request(request)
+    result = run(request)
 
     assert result.dataset == "demo"
     assert result.storage_backend == StorageBackend.NULL
@@ -296,7 +295,7 @@ def test_execute_request_writes_manifest(tmp_path: Path, monkeypatch: pytest.Mon
     assert manifest.prediction_task.prediction_end == 3
 
 
-def test_execute_request_rejects_non_empty_output(
+def test_run_rejects_non_empty_output(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -307,12 +306,12 @@ def test_execute_request_rejects_non_empty_output(
     _ = marker.write_text("stale", encoding="utf-8")
 
     with pytest.raises(FileExistsError, match="not empty"):
-        _ = execute_request(request, show_progress=False)
+        _ = run(request, show_progress=False)
 
     assert marker.exists()
 
 
-def test_execute_request_overwrites_output_when_explicit(
+def test_run_overwrites_output_when_explicit(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -322,7 +321,7 @@ def test_execute_request_overwrites_output_when_explicit(
     marker = request.output_dir / "old-data"
     _ = marker.write_text("stale", encoding="utf-8")
 
-    result = execute_request(request, show_progress=False)
+    result = run(request, show_progress=False)
 
     assert not marker.exists()
     assert read_manifest(result.output_dir).dataset == "demo"
@@ -336,7 +335,7 @@ def test_builtin_manifest_uses_global_dataset_name_table(tmp_path: Path) -> None
         storage_backend=StorageBackend.NULL,
         input_dir_exists=False,
     )
-    plan = resolve_request(request)
+    plan = plan_request(request)
 
     assert plan.manifest().dataset_names == dataset_names_by_id()
 
@@ -349,7 +348,7 @@ def test_builtin_benchmark_task_is_selected_by_default(tmp_path: Path) -> None:
         storage_backend=StorageBackend.NULL,
         input_dir_exists=False,
     )
-    plan = resolve_request(request)
+    plan = plan_request(request)
     assert plan.selected_task == "benchmark"
     assert plan.effective_prediction_bounds == PredictionBounds(20, 50)
     manifest_task = plan.manifest().prediction_task
@@ -359,7 +358,7 @@ def test_builtin_benchmark_task_is_selected_by_default(tmp_path: Path) -> None:
     assert manifest_task.prediction_end == 50
 
 
-def test_resolve_request_rejects_unknown_task(tmp_path: Path) -> None:
+def test_plan_rejects_unknown_task(tmp_path: Path) -> None:
     config_path = tmp_path / "config.toml"
     _ = config_path.write_text(
         """
@@ -369,7 +368,7 @@ task = "missing"
         encoding="utf-8",
     )
     with pytest.raises(ConfigurationError, match="Unknown task 'missing'"):
-        _ = resolve_request(
+        _ = plan_request(
             ExecutionRequest(
                 dataset="argoverse1",
                 input_dir=tmp_path / "input",
@@ -389,7 +388,7 @@ task = "benchmark"
 """,
         encoding="utf-8",
     )
-    plan = resolve_request(
+    plan = plan_request(
         ExecutionRequest(
             dataset="argoverse1",
             input_dir=tmp_path / "input",
@@ -412,7 +411,7 @@ task = "none"
 """,
         encoding="utf-8",
     )
-    plan = resolve_request(
+    plan = plan_request(
         ExecutionRequest(
             dataset="argoverse1",
             input_dir=tmp_path / "input",
@@ -437,7 +436,7 @@ prediction_end = 30
 """,
         encoding="utf-8",
     )
-    plan = resolve_request(
+    plan = plan_request(
         ExecutionRequest(
             dataset="argoverse1",
             input_dir=tmp_path / "input",
@@ -474,7 +473,7 @@ def test_parallel_execution_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         overrides=DatasetConfigPatch(runtime=RuntimePatch(jobs=2)),
     )
 
-    result = execute_request(request)
+    result = run(request)
 
     assert result.dataset == "demo"
     assert result.stats.processed_sources == 1
@@ -490,40 +489,16 @@ def test_parallel_execution_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert manifest.dataset_names == ("demo",)
 
 
-def test_parallel_mds_finalizes_worker_shards(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    pytest.importorskip("streaming")
-    from prejectory.io.readers import MDSReader  # ruff: ignore[import-outside-top-level]
-
-    _patch_get_demo_descriptor(monkeypatch)
-    request = _request(
-        tmp_path,
-        storage_backend=StorageBackend.MDS,
-        overrides=DatasetConfigPatch(runtime=RuntimePatch(jobs=2)),
-    )
-
-    result = execute_request(request)
-
-    assert result.stats.written_scenes == 1
-    reader = MDSReader(path=result.output_dir)
-    assert len(reader) == 1
-    assert reader[0].scene_number == 0
-
-
 def test_parallel_finalizes_every_worker(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _patch_get_demo_descriptor(monkeypatch)
-    plan = resolve_request(
+    plan = plan_request(
         _request(tmp_path, overrides=DatasetConfigPatch(runtime=RuntimePatch(jobs=2)))
     )
-    provider = WorkerWriterProvider(partial(_create_tracking_writer, tmp_path))
-
     with open_executor(plan) as executor:
-        _ = executor.execute(provider)
+        _ = executor.execute(partial(_create_tracking_writer, tmp_path))
 
     assert {path.name for path in tmp_path.glob("worker-*.txt")} == {
         "worker-1.txt",
@@ -531,52 +506,29 @@ def test_parallel_finalizes_every_worker(
     }
 
 
-def test_execute_request_reports_cleanup_summary(
+@pytest.mark.parametrize("jobs", [1, 2], ids=["sequential", "parallel"])
+def test_execution_result_reports_cleanup_counters(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _patch_descriptor(monkeypatch, cleanup_demo_descriptor())
-
-    request = _request(tmp_path, dataset="cleanup-demo")
-    result = execute_request(request)
-
-    assert result.cleanup_summary is not None
-    assert result.cleanup_summary.overall.scene_count == 1
-    assert result.cleanup_summary.overall.total_rows_removed == 3
-    assert result.cleanup_summary.overall.total_agents_removed == 1
-    assert result.cleanup_summary.overall.average_rows_removed_per_scene == pytest.approx(3.0)
-    assert result.cleanup_summary.overall.min_rows_removed_per_scene == 3
-    assert result.cleanup_summary.overall.max_rows_removed_per_scene == 3
-    assert "trim_unimportant" in result.cleanup_summary.by_rule
-    rule_summary = result.cleanup_summary.by_rule["trim_unimportant"]
-    assert rule_summary.total_rows_removed == 3
-    assert rule_summary.total_agents_removed == 1
-
-
-def test_parallel_execution_reports_cleanup_summary(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    jobs: int,
 ) -> None:
     _patch_descriptor(monkeypatch, cleanup_demo_descriptor())
 
     input_dir = tmp_path / "input"
-    output_dir = tmp_path / "output"
     input_dir.mkdir()
-
     request = ExecutionRequest(
         dataset="cleanup-demo",
         input_dir=input_dir,
-        output_dir=output_dir,
+        output_dir=tmp_path / "output",
         storage_backend=StorageBackend.NULL,
-        overrides=DatasetConfigPatch(runtime=RuntimePatch(jobs=2)),
+        overrides=DatasetConfigPatch(runtime=RuntimePatch(jobs=jobs)),
     )
 
-    result = execute_request(request)
+    result = run(request)
 
-    assert result.cleanup_summary is not None
-    assert result.cleanup_summary.overall.total_rows_removed == 3
-    assert result.cleanup_summary.overall.total_agents_removed == 1
-    assert result.cleanup_summary.by_rule["trim_unimportant"].scene_count == 1
+    assert result.stats.cleanup.rows_removed == 3
+    assert result.stats.cleanup.agents_removed == 1
+    assert result.stats.candidate_scenes == 1
 
 
 @pytest.mark.parametrize("jobs", [None, 2], ids=["sequential", "parallel"])
@@ -591,11 +543,9 @@ def test_execution_progress_reports_cleanup_counters(
     if jobs is not None:
         request_kwargs["overrides"] = DatasetConfigPatch(runtime=RuntimePatch(jobs=jobs))
 
-    plan = resolve_request(_request(tmp_path, **request_kwargs))
-    writer_provider = WorkerWriterProvider(_create_null_writer)
-
+    plan = plan_request(_request(tmp_path, **request_kwargs))
     with open_executor(plan) as executor:
-        progress = executor.execute(writer_provider)
+        progress = executor.execute(_create_null_writer)
 
     assert progress.cleanup.rows_total == 6
     assert progress.cleanup.rows_removed == 3
@@ -608,12 +558,10 @@ def test_failed_writer_is_not_counted_as_written(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _patch_get_demo_descriptor(monkeypatch)
-    plan = resolve_request(_request(tmp_path))
-    writer_provider = WorkerWriterProvider(_create_failing_writer)
-
+    plan = plan_request(_request(tmp_path))
     with open_executor(plan) as executor:
         with pytest.raises(RuntimeError, match="intentional writer failure"):
-            _ = executor.execute(writer_provider)
+            _ = executor.execute(_create_failing_writer)
         progress = executor.snapshot()
 
     assert progress.stats.written_scenes == 0
@@ -622,8 +570,8 @@ def test_failed_writer_is_not_counted_as_written(
 
 @pytest.mark.parametrize(
     "name",
-    ["process", "available", "inspect", "show-config", "split-support"],
-    ids=["process", "available", "inspect", "show-config", "split-support"],
+    ["process", "available", "inspect"],
+    ids=["process", "available", "inspect"],
 )
 def test_cli_commands_smoke(tmp_path: Path, name: str) -> None:
     app, runner = _cli_app_and_runner()
@@ -641,8 +589,6 @@ def test_cli_commands_smoke(tmp_path: Path, name: str) -> None:
             ],
             "available": ["available", "--no-details"],
             "inspect": ["inspect", dataset_name],
-            "show-config": ["show-config", dataset_name],
-            "split-support": ["split-support", dataset_name],
         }
         args = args_by_command[name]
         result = runner.invoke(app, args)

@@ -1,174 +1,80 @@
 # ruff: file-ignore[private-member-access] - Internal plan/config consumers.
-# pyright: reportPrivateUsage=false
-"""Registry-driven writer backend resolution.
+"""Writer factories for the built-in storage backends.
 
-The runtime keeps backend selection separate from scene encoding. A resolved
-`RunPlan` chooses a storage backend name, and this registry maps that name to a
-builder that creates a writer provider for one execution run.
-
-The built-in registry entries are:
-
-- `mds` for shard-based Mosaic Streaming output
-- `pickle` for one pickled scene record per file
-- `null` for dry-run style execution without persisted scene data
+- `packed` writes scene-contiguous part files read through memory maps
+- `pickle` writes one pickled scene record per file
+- `null` runs the full pipeline but discards scene data (tests, dry runs)
 """
 
 from __future__ import annotations
 
 import functools
-import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, final, override
 
-from prejectory.io.base import StorageBackend, WorkerWriterProvider, WriterProvider
+from prejectory.io.base import DatasetWriter, StorageBackend, WriterFactory
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from prejectory.config.models import OutputConfig
     from prejectory.core.categories import DatasetSplit
-    from prejectory.io.base import DatasetWriter
+    from prejectory.core.scene import Scene
     from prejectory.io.records import PredictionBounds
     from prejectory.runtime.types import ExecutionPlan
 
-logger = logging.getLogger(__name__)
+
+@final
+class NullWriter(DatasetWriter):
+    """Writer that discards every scene."""
+
+    @override
+    def write(self, scene: Scene) -> None:
+        _ = scene
 
 
-def build_writer_provider(plan: ExecutionPlan) -> WriterProvider:
-    """Build the writer provider for one resolved processing plan."""
-    match plan.storage_backend:
-        case StorageBackend.MDS:
-            return _build_mds_writer_provider(plan)
-        case StorageBackend.PICKLE:
-            return _build_pickle_writer_provider(plan)
-        case StorageBackend.ZARR:
-            return _build_zarr_writer_provider(plan)
-        case StorageBackend.NULL:
-            return WorkerWriterProvider(create_worker=_create_null_writer)
-
-
-def _build_mds_writer_provider(plan: ExecutionPlan) -> WriterProvider:
-    from prejectory.io.backends.mds import MDSDatasetWriter  # ruff: ignore[import-outside-top-level]
-
-    splits = _output_splits(plan)
-    return WorkerWriterProvider(
-        create_worker=functools.partial(
-            _create_mds_writer,
-            output_dir=plan.output_dir,
-            config=plan.output_config,
-            prediction_bounds=_prediction_bounds(plan),
-            splits=splits,
-            parallel=plan.parallel,
-        ),
-        finalize=functools.partial(
-            MDSDatasetWriter.finish_dataset,
-            output_dir=plan.output_dir,
-            splits=splits,
-            parallel=plan.parallel,
-        ),
-    )
-
-
-def _create_mds_writer(
-    worker_id: int,
-    *,
-    output_dir: Path,
-    config: OutputConfig,
-    prediction_bounds: PredictionBounds | None,
-    splits: tuple[DatasetSplit, ...] | None,
-    parallel: bool,
-) -> DatasetWriter:
-    from prejectory.io.backends.mds import MDSDatasetWriter  # ruff: ignore[import-outside-top-level]
-
-    return MDSDatasetWriter(
-        output_dir=output_dir,
-        config=config,
-        prediction_bounds=prediction_bounds,
-        splits=splits,
-        parallel=parallel,
-        parallel_group=worker_id,
+def build_writer_factory(plan: ExecutionPlan) -> WriterFactory:
+    """Return the picklable per-worker writer factory for one resolved plan."""
+    if plan.storage_backend is StorageBackend.NULL:
+        return _create_null_writer
+    return functools.partial(
+        _create_writer,
+        backend=plan.storage_backend,
+        output_dir=plan.output_dir,
+        config=plan.output_config,
+        prediction_bounds=plan.effective_prediction_bounds,
+        splits=plan._assignment.output_splits(input_native_splits=plan._loader.read.native_splits),
     )
 
 
 def _create_null_writer(worker_id: int) -> DatasetWriter:
-    from prejectory.io.backends.null import NullWriter  # ruff: ignore[import-outside-top-level]
-
     _ = worker_id
     return NullWriter()
 
 
-def _build_zarr_writer_provider(plan: ExecutionPlan) -> WriterProvider:
-    from prejectory.io.backends.zarr import ZarrDatasetWriter  # ruff: ignore[import-outside-top-level]
-
-    splits = _output_splits(plan)
-    return WorkerWriterProvider(
-        create_worker=functools.partial(
-            _create_zarr_writer,
-            output_dir=plan.output_dir,
-            config=plan.output_config,
-            prediction_bounds=_prediction_bounds(plan),
-            splits=splits,
-        ),
-        finalize=functools.partial(
-            ZarrDatasetWriter.finish_dataset,
-            output_dir=plan.output_dir,
-            splits=splits,
-        ),
-    )
-
-
-def _create_zarr_writer(
+def _create_writer(
     worker_id: int,
     *,
+    backend: StorageBackend,
     output_dir: Path,
     config: OutputConfig,
     prediction_bounds: PredictionBounds | None,
     splits: tuple[DatasetSplit, ...] | None,
 ) -> DatasetWriter:
-    from prejectory.io.backends.zarr import ZarrDatasetWriter  # ruff: ignore[import-outside-top-level]
+    if backend is StorageBackend.PACKED:
+        from prejectory.io.backends.packed import PackedDatasetWriter  # ruff: ignore[import-outside-top-level]
 
-    return ZarrDatasetWriter(
-        output_dir=output_dir,
-        identifier=worker_id,
-        config=config,
-        prediction_bounds=prediction_bounds,
-        splits=splits,
-    )
-
-
-def _build_pickle_writer_provider(plan: ExecutionPlan) -> WriterProvider:
-    return WorkerWriterProvider(
-        create_worker=functools.partial(
-            _create_pickle_writer,
-            output_dir=plan.output_dir,
-            config=plan.output_config,
-            prediction_bounds=_prediction_bounds(plan),
-            splits=_output_splits(plan),
-        ),
-    )
-
-
-def _create_pickle_writer(
-    worker_id: int,
-    *,
-    output_dir: Path,
-    config: OutputConfig,
-    prediction_bounds: PredictionBounds | None,
-    splits: tuple[DatasetSplit, ...] | None,
-) -> DatasetWriter:
+        return PackedDatasetWriter(
+            output_dir=output_dir,
+            identifier=worker_id,
+            config=config,
+            prediction_bounds=prediction_bounds,
+            splits=splits,
+        )
     from prejectory.io.backends.pickle import PickleWriter  # ruff: ignore[import-outside-top-level]
 
-    _ = worker_id
     return PickleWriter(
         output_dir=output_dir,
         config=config,
         prediction_bounds=prediction_bounds,
         splits=splits,
     )
-
-
-def _output_splits(plan: ExecutionPlan) -> tuple[DatasetSplit, ...] | None:
-    return plan._assignment.output_splits(input_native_splits=plan._loader.read.native_splits)
-
-
-def _prediction_bounds(plan: ExecutionPlan) -> PredictionBounds | None:
-    return plan.effective_prediction_bounds

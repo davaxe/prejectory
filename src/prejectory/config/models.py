@@ -189,53 +189,25 @@ class RuntimePatch(ConfigPatch[RuntimeConfig]):
         return ConfigPatch[RuntimeConfig].merge_into(partial, target)
 
 
-class MDSOutputConfig(ResolvedConfig):
-    """Backend-specific tuning for Mosaic Streaming output."""
+class PackedOutputConfig(ResolvedConfig):
+    """Backend-specific tuning for packed output."""
 
-    compression: str | None = None
-    """Compression algorithm to use for each Mosaic shard, if any."""
-    hashes: tuple[str, ...] | None = None
-    """Hash algorithms recorded for each shard, if hashing is enabled."""
-    size_limit: str | int = 67_108_864
-    """Maximum shard size accepted by the writer before starting a new shard."""
-    exist_ok: bool = False
-    """Whether an existing output location may be reused instead of raising an error."""
+    compression_level: int | None = Field(default=None, ge=1, le=22)
+    """Zstd level for compressing each scene, or `None` to store scenes uncompressed.
 
-
-class MDSOutputPatch(ConfigPatch[MDSOutputConfig]):
-    """Patch model for overriding Mosaic Streaming writer settings."""
-
-    compression: str | None = None
-    """Replacement compression algorithm for Mosaic shards."""
-    hashes: tuple[str, ...] | None = None
-    """Replacement hash algorithms recorded for Mosaic shards."""
-    size_limit: str | int | None = None
-    """Replacement maximum shard size for the Mosaic writer."""
-    exist_ok: bool | None = None
-    """Replacement policy for whether existing output locations are allowed."""
-    full_config_type: type[MDSOutputConfig] = Field(default=MDSOutputConfig, init=False, repr=False)
+    Compressed scenes take roughly a half to a third of the space, at the cost
+    of decompressing every read. Uncompressed scenes are read in place from a
+    memory map.
+    """
 
 
-class ZarrOutputConfig(ResolvedConfig):
-    """Backend-specific chunking and compression for Zarr output."""
+class PackedOutputPatch(ConfigPatch[PackedOutputConfig]):
+    """Patch model for packed output settings."""
 
-    scene_chunk: int = Field(default=256, gt=0)
-    agent_chunk: int = Field(default=4096, gt=0)
-    map_node_chunk: int = Field(default=16384, gt=0)
-    map_edge_chunk: int = Field(default=16384, gt=0)
-    compression_level: int | None = Field(default=3, ge=0, le=22)
-
-
-class ZarrOutputPatch(ConfigPatch[ZarrOutputConfig]):
-    """Patch model for Zarr chunking and compression settings."""
-
-    scene_chunk: int | None = Field(default=None, gt=0)
-    agent_chunk: int | None = Field(default=None, gt=0)
-    map_node_chunk: int | None = Field(default=None, gt=0)
-    map_edge_chunk: int | None = Field(default=None, gt=0)
-    compression_level: int | None = Field(default=None, ge=0, le=22)
-    full_config_type: type[ZarrOutputConfig] = Field(
-        default=ZarrOutputConfig, init=False, repr=False
+    compression_level: int | None = Field(default=None, ge=1, le=22)
+    """Replacement zstd level for compressing each scene."""
+    full_config_type: type[PackedOutputConfig] = Field(
+        default=PackedOutputConfig, init=False, repr=False
     )
 
 
@@ -248,10 +220,8 @@ class OutputConfig(ResolvedConfig):
     """Floating-point precision used for serialized numeric arrays."""
     recenter_positions: bool = True
     """Whether scene positions are translated into a local origin before writing."""
-    mds: MDSOutputConfig = Field(default_factory=MDSOutputConfig)
-    """Backend-specific tuning for Mosaic Streaming outputs."""
-    zarr: ZarrOutputConfig = Field(default_factory=ZarrOutputConfig)
-    """Backend-specific tuning for Zarr outputs."""
+    packed: PackedOutputConfig = Field(default_factory=PackedOutputConfig)
+    """Backend-specific tuning for packed outputs."""
 
 
 class OutputPatch(ConfigPatch[OutputConfig]):
@@ -263,10 +233,8 @@ class OutputPatch(ConfigPatch[OutputConfig]):
     """Replacement floating-point precision for serialized numeric arrays."""
     recenter_positions: bool | None = None
     """Replacement policy for recentering scene positions before writing."""
-    mds: MDSOutputPatch | None = None
-    """Backend-specific patch overrides for Mosaic Streaming outputs."""
-    zarr: ZarrOutputPatch | None = None
-    """Backend-specific patch overrides for Zarr outputs."""
+    packed: PackedOutputPatch | None = None
+    """Backend-specific patch overrides for packed outputs."""
     full_config_type: type[OutputConfig] = Field(default=OutputConfig, init=False, repr=False)
 
 
@@ -570,15 +538,9 @@ class ScenesPatch(ConfigPatch[ScenesConfig]):
                 self.sample_time,
                 target.sample_time if target is not None else None,
             ),
-            window=_apply_optional_block(
-                self.window,
-                target.window if target is not None else None,
-            ),
-            resample=_apply_optional_block(
-                self.resample,
-                target.resample if target is not None else None,
-            ),
-            lane_change=_apply_optional_block(
+            window=apply_optional(self.window, target.window if target is not None else None),
+            resample=apply_optional(self.resample, target.resample if target is not None else None),
+            lane_change=apply_optional(
                 self.lane_change,
                 target.lane_change if target is not None else None,
             ),
@@ -591,18 +553,6 @@ def _resolve_required[T](name: str, value: T | None, fallback: T | None) -> T:
         msg = f"Missing required field: {name}"
         raise ValueError(msg)
     return result
-
-
-def _apply_optional_block[ConfigT: ConfigBase](
-    patch: Clearable[ConfigPatch[ConfigT]],
-    target: ConfigT | None,
-) -> ConfigT | None:
-    """Apply a patch to an optional nested config block."""
-    if patch is None:
-        return target
-    if isinstance(patch, Clear):
-        return None
-    return patch.merge_into(target)
 
 
 def effective_scene_window(config: ScenesConfig) -> tuple[int, float]:
@@ -726,7 +676,12 @@ class DatasetConfigPatch(DatasetConfigPatchBase, ConfigPatch[DatasetConfig]):
 
     full_config_type: type[DatasetConfig] = DatasetConfig
     task: Clearable[PredictionTaskConfig] = None
-    """Complete replacement prediction task, or `clear` to remove it."""
+    """Complete replacement prediction task, or `none` to remove it."""
+
+    @field_validator("task", mode="before")
+    @classmethod
+    def _normalize_no_task(cls, value: object) -> object:
+        return "clear" if value == "none" else value
 
     @override
     def merge_into(self, target: DatasetConfig | None) -> DatasetConfig:
@@ -739,7 +694,7 @@ class DatasetConfigPatch(DatasetConfigPatchBase, ConfigPatch[DatasetConfig]):
             task=_replace_prediction_task(self.task, target.task),
             runtime=self.runtime.merge_into(target.runtime) if self.runtime else target.runtime,
             screening=apply_optional(self.screening, target.screening),
-            loader_options=_apply_loader_options_patch(self.loader_options, target.loader_options),
+            loader_options=apply_optional(self.loader_options, target.loader_options),
             output=self.output.merge_into(target.output) if self.output else target.output,
             map=self.map.merge_into(target.map) if self.map else target.map,
             read=self.read if self.read is not None else target.read,
@@ -773,14 +728,3 @@ def effective_prediction_bounds(config: DatasetConfig) -> tuple[int, int] | None
         msg = "Temporal resampling collapses the configured prediction interval."
         raise ConfigurationError(msg)
     return origin, end
-
-
-def _apply_loader_options_patch(
-    patch: Clearable[DictPatch],
-    target: dict[str, Any] | None,
-) -> dict[str, Any] | None:
-    if patch is None:
-        return target
-    if isinstance(patch, Clear):
-        return None
-    return patch.merge_into(target or {})

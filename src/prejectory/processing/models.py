@@ -69,11 +69,6 @@ class SplitAssignmentPlan:
     config: AssignConfig
     seed: int | None = None
 
-    @classmethod
-    def from_config(cls, assign: AssignConfig, *, seed: int | None = None) -> SplitAssignmentPlan:
-        """Build an output-assignment plan from the public config wrapper."""
-        return cls(config=assign, seed=seed)
-
     def active(self) -> tuple[tuple[DatasetSplit, float], ...]:
         """Return active output splits and their weights."""
         if isinstance(self.config, NoAssign | PreserveNativeAssign):
@@ -115,16 +110,6 @@ class SplitAssignmentPlan:
         if self.preserves_native_assignment():
             return input_native_splits
         return self.active_splits()
-
-    @property
-    def gap(self) -> int | None:
-        """Configured temporal assignment gap, if any."""
-        return getattr(self.config, "gap", None)
-
-    @property
-    def segments(self) -> int | None:
-        """Configured shuffled-time segment count, if any."""
-        return getattr(self.config, "segments", None)
 
     @property
     def strategy(self) -> str:

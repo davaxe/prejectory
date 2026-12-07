@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import pickle  # ruff: ignore[suspicious-pickle-import]
-from pathlib import Path
 from typing import TYPE_CHECKING, override
 
-from prejectory.io.base import DatasetReader, split_directory_name
+from prejectory.io.base import DatasetReader, split_path
 from prejectory.io.records import SceneRecord
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from prejectory.core.categories import DatasetSplit
 
 
@@ -21,13 +22,7 @@ class PickleReader(DatasetReader[SceneRecord]):
         path: str | Path,
         split: DatasetSplit | str | None = None,
     ) -> None:
-        self._path: Path = Path(path) / split_directory_name(split)
-        if not self._path.exists():
-            msg = f"Dataset split directory does not exist: {self._path}"
-            raise FileNotFoundError(msg)
-        if not self._path.is_dir():
-            msg = f"Dataset split path is not a directory: {self._path}"
-            raise NotADirectoryError(msg)
+        self._path: Path = split_path(path, split)
         self._files: tuple[Path, ...] = tuple(sorted(self._path.glob("*.pkl")))
 
     @override

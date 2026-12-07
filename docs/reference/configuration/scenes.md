@@ -46,7 +46,7 @@ its resolved bounds are persisted without requiring additional configuration.
 
 For a custom task, provide both bounds directly. This replaces the inherited task as one atomic
 value. Set `task = "none"` on the dataset entry to remove the default task. After resampling,
-resolved bounds are written into every persisted row so mixed MDS streams remain independently
+resolved bounds are written into every persisted record so mixed datasets remain independently
 interpretable.
 
 Task selection and custom bounds are configured in the project config file. The CLI applies that

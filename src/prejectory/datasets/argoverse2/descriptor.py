@@ -3,7 +3,7 @@ from __future__ import annotations
 from prejectory.config.models import DatasetConfig, FullMapExtraction, MapConfig
 from prejectory.core.categories import DatasetSplit
 from prejectory.datasets.argoverse2.loader import Argoverse2Loader, Argoverse2LoaderOptions
-from prejectory.datasets.argoverse2.maps import Argoverse2MapProvider
+from prejectory.datasets.argoverse2.maps import Argoverse2MapBuilder
 from prejectory.datasets.registry import (
     DatasetDescriptor,
     DatasetFeatureSupport,
@@ -16,9 +16,12 @@ from prejectory.datasets.shared.presets import (
     temporal_support,
 )
 from prejectory.datasets.shared.resources import map_provider_resources_factory
+from prejectory.processing.maps import FileMapProvider
 
 _open_argoverse2_resources = map_provider_resources_factory(
-    create=lambda _root, map_config: Argoverse2MapProvider(map_config),
+    create=lambda _root, map_config: FileMapProvider(
+        map_config, Argoverse2MapBuilder.from_json_file
+    ),
 )
 
 _NATIVE_SPLITS = (DatasetSplit.TRAIN, DatasetSplit.VAL, DatasetSplit.TEST)
@@ -40,7 +43,7 @@ DATASET_DESCRIPTOR = DatasetDescriptor(
     supported_native_splits=_NATIVE_SPLITS,
     loader_options_model=Argoverse2LoaderOptions,
     feature_support=DatasetFeatureSupport(map=True),
-    split_support=DatasetSplitSupport(scene=True),
+    split_support=DatasetSplitSupport(),
     temporal_support=temporal_support(
         source_unit="scenario",
         min_frames=50,

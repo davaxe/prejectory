@@ -42,7 +42,7 @@ def _descriptor(name: str) -> DatasetDescriptor:
         default_task="benchmark",
         native_schema=EthUcyLoader.native_trajectory_schema(),
         supported_native_splits=_NATIVE_SPLITS,
-        split_support=DatasetSplitSupport(scene=True, source=True, time_block=True),
+        split_support=DatasetSplitSupport(source=True, time_block=True),
         temporal_support=temporal_support(
             source_unit="recording",
             min_frames=min_frames,

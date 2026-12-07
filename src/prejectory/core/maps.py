@@ -109,27 +109,6 @@ class SharedMapGraph:
         if self._map_graph is not None:
             self._map_graph.release()
 
-    def copy(self, *, open_if_needed: bool = False) -> MapGraph:
-        """Create a deep copy of the `MapGraph` data.
-
-        This is useful if you want to modify the graph data without affecting
-        the shared memory version.
-
-        Returns
-        -------
-        MapGraph
-            A new `MapGraph` instance with copied data.
-
-        """
-        if self._map_graph is None:
-            if open_if_needed:
-                self._map_graph = self.open()
-            else:
-                msg = "Shared memory graph is not loaded. Cannot clone."
-                raise RuntimeError(msg)
-
-        return self._map_graph.copy()
-
 
 @dataclass(init=False, repr=False, slots=True)
 class MapGraph:
@@ -139,10 +118,8 @@ class MapGraph:
     ----------
     node_positions : ndarray of float64, shape (N, 2)
         Array of node positions.
-    edge_indices : ndarray of int64, shape (2, M)
+    edge_indices : ndarray of int32, shape (2, M)
         Array of edge endpoint indices.
-    node_types : ndarray of int64, shape (N,), optional
-        Per-node type labels. If None, all nodes are assigned type 1.
     edge_types : ndarray of int64, shape (M,), optional
         Per-edge type labels. If None, all edges are assigned type 1.
     """
@@ -153,9 +130,6 @@ class MapGraph:
     edge_indices: npt.NDArray[np.int32]
     """Edge COO indices, shape `(2, M)`."""
 
-    node_types: npt.NDArray[np.int32]
-    """Per-node type labels, shape `(N,)`."""
-
     edge_types: npt.NDArray[np.int32]
     """Per-edge type labels, shape `(M,)`."""
 
@@ -163,23 +137,15 @@ class MapGraph:
         self,
         node_positions: npt.NDArray[np.float64],
         edge_indices: npt.NDArray[np.int32],
-        node_types: npt.NDArray[np.int32] | None = None,
         edge_types: npt.NDArray[np.int32] | None = None,
     ) -> None:
         if node_positions.size == 0 and edge_indices.size == 0:
             node_positions = np.zeros((0, 2), dtype=np.float64)
             edge_indices = np.zeros((2, 0), dtype=np.int32)
-            node_types = np.zeros((0,), dtype=np.int32)
             edge_types = np.zeros((0,), dtype=np.int32)
 
         self.node_positions = np.ascontiguousarray(node_positions, dtype=np.float64)
         self.edge_indices = np.ascontiguousarray(edge_indices, dtype=np.int32)
-
-        self.node_types = (
-            np.ascontiguousarray(node_types, dtype=np.int32)
-            if node_types is not None
-            else np.ones(self.num_nodes, dtype=np.int32)
-        )
 
         self.edge_types = (
             np.ascontiguousarray(edge_types, dtype=np.int32)
@@ -187,6 +153,14 @@ class MapGraph:
             else np.ones(self.num_edges, dtype=np.int32)
         )
         self._validate()
+
+    @classmethod
+    def empty(cls) -> MapGraph:
+        """Return a graph without nodes or edges."""
+        return cls(
+            node_positions=np.zeros((0, 2), dtype=np.float64),
+            edge_indices=np.zeros((2, 0), dtype=np.int32),
+        )
 
     @property
     def num_nodes(self) -> int:
@@ -204,9 +178,6 @@ class MapGraph:
             raise ValueError(msg)
         if self.edge_indices.ndim != 2 or self.edge_indices.shape[0] != 2:
             msg = f"edge_indices must have shape (2, E), got {self.edge_indices.shape!r}"
-            raise ValueError(msg)
-        if self.node_types.shape != (self.num_nodes,):
-            msg = "node_types length must match the number of nodes"
             raise ValueError(msg)
         if self.edge_types.shape != (self.num_edges,):
             msg = "edge_types length must match the number of edges"
@@ -238,7 +209,6 @@ class MapGraph:
             header,
             self.node_positions,
             self.edge_indices,
-            self.node_types,
             self.edge_types,
         )
 
@@ -286,19 +256,15 @@ class MapGraph:
         indices = np.frombuffer(buf, dtype=np.int32, count=m * 2, offset=offset).reshape((2, m))
         offset += indices.nbytes
 
-        node_types = np.frombuffer(buf, dtype=np.int32, count=n, offset=offset)
-        offset += node_types.nbytes
-
         edge_types = np.frombuffer(buf, dtype=np.int32, count=m, offset=offset)
 
         if read_only:
-            for arr in (positions, indices, node_types, edge_types):
+            for arr in (positions, indices, edge_types):
                 arr.flags.writeable = False
 
         return cls(
             node_positions=positions,
             edge_indices=indices,
-            node_types=node_types,
             edge_types=edge_types,
         )
 
@@ -309,7 +275,6 @@ class MapGraph:
         """
         self.node_positions = np.array([], dtype=np.float64).reshape(0, 2)
         self.edge_indices = np.array([], dtype=np.int32).reshape(2, 0)
-        self.node_types = np.array([], dtype=np.int32)
         self.edge_types = np.array([], dtype=np.int32)
 
     def copy(self) -> MapGraph:
@@ -324,13 +289,12 @@ class MapGraph:
         return MapGraph(
             node_positions=np.copy(self.node_positions),
             edge_indices=np.copy(self.edge_indices),
-            node_types=np.copy(self.node_types),
             edge_types=np.copy(self.edge_types),
         )
 
     def extract_radius(
         self,
-        center: tuple[float, float] | npt.NDArray[np.floating[Any]] | None,
+        center: tuple[float, float] | npt.NDArray[np.floating[Any]],
         radius: float,
     ) -> MapGraph:
         """Extract a subgraph within a specified radius from a center point.
@@ -349,9 +313,6 @@ class MapGraph:
             given radius.
 
         """
-        if center is None:
-            center = np.mean(self.node_positions, axis=0)
-
         center_arr = np.asarray(center, dtype=np.float64)
 
         # Squared-distance avoids the sqrt
@@ -363,7 +324,7 @@ class MapGraph:
 
     def extract_bounding_box(
         self,
-        center: tuple[float, float] | npt.NDArray[np.floating[Any]] | None,
+        center: tuple[float, float] | npt.NDArray[np.floating[Any]],
         width: float,
         height: float,
     ) -> MapGraph:
@@ -371,9 +332,8 @@ class MapGraph:
 
         Parameters
         ----------
-        center : tuple[float, float] or ndarray or None
-            Center of the bounding box as a tuple `(x, y)` or array. If
-            `None`, the mean position of all nodes is used.
+        center : tuple[float, float] or ndarray
+            Center of the bounding box as a tuple `(x, y)` or array.
         width : float
             Full width of the bounding box.
         height : float
@@ -385,10 +345,7 @@ class MapGraph:
             A new `MapGraph` with only the nodes and edges inside the box.
 
         """
-        if center is None:
-            center_arr = np.mean(self.node_positions, axis=0)
-        else:
-            center_arr = np.asarray(center, dtype=np.float64)
+        center_arr = np.asarray(center, dtype=np.float64)
 
         half_w = width / 2.0
         half_h = height / 2.0
@@ -438,10 +395,10 @@ class MapGraph:
         mins = relevant_positions.min(axis=0)
         maxs = relevant_positions.max(axis=0)
         center = (mins + maxs) / 2
-        half_w = (maxs[0] - mins[0]) * padding_factor
-        half_h = (maxs[1] - mins[1]) * padding_factor
+        width = (maxs[0] - mins[0]) * padding_factor
+        height = (maxs[1] - mins[1]) * padding_factor
 
-        return self.extract_bounding_box(center, half_w, half_h)
+        return self.extract_bounding_box(center, width, height)
 
     def extract_trajectory_buffer(
         self,
@@ -464,12 +421,7 @@ class MapGraph:
 
         """
         if relevant_positions.size == 0:
-            return MapGraph(
-                node_positions=np.zeros((0, 2), dtype=np.float64),
-                edge_indices=np.zeros((2, 0), dtype=np.int32),
-                node_types=np.zeros((0,), dtype=np.int32),
-                edge_types=np.zeros((0,), dtype=np.int32),
-            )
+            return MapGraph.empty()
 
         positions = np.asarray(relevant_positions, dtype=np.float64)
         if positions.ndim != 2 or positions.shape[1] != 2:
@@ -487,21 +439,13 @@ class MapGraph:
 
         return self._subgraph_from_mask(within_mask)
 
-    def filter_edges(
-        self,
-        edge_mask: npt.NDArray[np.bool_],
-        *,
-        prune_unreferenced_nodes: bool = True,
-    ) -> MapGraph:
-        """Return a graph with only the selected edges.
+    def filter_edges(self, edge_mask: npt.NDArray[np.bool_]) -> MapGraph:
+        """Return a graph with only the selected edges and the nodes they reference.
 
         Parameters
         ----------
         edge_mask : ndarray of bool, shape `(E,)`
             Boolean mask selecting which edges to keep.
-        prune_unreferenced_nodes : bool, optional
-            Whether to drop nodes that are no longer referenced by any kept
-            edge. Defaults to `True`.
 
         Returns
         -------
@@ -520,21 +464,8 @@ class MapGraph:
         kept_edge_indices = self.edge_indices[:, mask]
         kept_edge_types = self.edge_types[mask]
 
-        if not prune_unreferenced_nodes:
-            return MapGraph(
-                node_positions=self.node_positions,
-                edge_indices=kept_edge_indices,
-                node_types=self.node_types,
-                edge_types=kept_edge_types,
-            )
-
         if kept_edge_indices.size == 0:
-            return MapGraph(
-                node_positions=np.zeros((0, 2), dtype=np.float64),
-                edge_indices=np.zeros((2, 0), dtype=np.int32),
-                node_types=np.zeros((0,), dtype=np.int32),
-                edge_types=np.zeros((0,), dtype=np.int32),
-            )
+            return MapGraph.empty()
 
         node_mask = np.zeros(self.num_nodes, dtype=bool)
         node_mask[np.unique(kept_edge_indices)] = True
@@ -544,7 +475,6 @@ class MapGraph:
         return MapGraph(
             node_positions=self.node_positions[node_mask],
             edge_indices=remap[kept_edge_indices],
-            node_types=self.node_types[node_mask],
             edge_types=kept_edge_types,
         )
 
@@ -555,7 +485,6 @@ class MapGraph:
         return MapGraph(
             node_positions=self.node_positions[node_mask],
             edge_indices=new_edge_indices,
-            node_types=self.node_types[node_mask],
             edge_types=self.edge_types[edge_mask],
         )
 
@@ -577,7 +506,6 @@ class MapGraph:
             f"num_edges={self.num_edges}, "
             f"node_positions={self.node_positions!r}, "
             f"edge_indices={self.edge_indices!r}, "
-            f"node_types={self.node_types!r}, "
             f"edge_types={self.edge_types!r})"
         )
 

@@ -27,10 +27,6 @@
 
 ## ::: prejectory.core.get_trajectory_schema
 
-## ::: prejectory.core.available_trajectory_schema_names
-
-## ::: prejectory.core.available_trajectory_schemas
-
 
 ## ::: prejectory.core.CANONICAL
 

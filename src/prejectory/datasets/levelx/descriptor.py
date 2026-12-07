@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 from prejectory.config.models import DatasetConfig, FullMapExtraction, MapConfig
-from prejectory.datasets.levelx.loader import ExiDLoader, HighDLoader, StandardLevelXLoader
+from prejectory.datasets.levelx.loader import (
+    ExiDLoader,
+    HighDLoader,
+    LevelXDataLoader,
+    StandardLevelXLoader,
+)
 from prejectory.datasets.levelx.maps import HighDMapProvider
 from prejectory.datasets.registry import (
     DatasetDescriptor,
@@ -18,6 +23,7 @@ from prejectory.datasets.shared.presets import (
     temporal_support,
 )
 from prejectory.datasets.shared.resources import (
+    MapProviderFactory,
     map_provider_resources_factory,
     named_shared_map_resources_factory,
 )
@@ -39,7 +45,11 @@ _open_highd_resources = map_provider_resources_factory(
 )
 
 
-def _levelx_config(*, lane_change: bool = False) -> DatasetConfig:
+def _levelx_config(
+    *,
+    lane_change: bool = False,
+    map_config: MapConfig | None = None,
+) -> DatasetConfig:
     return DatasetConfig(
         scenes=scenes_config(
             horizon_frames=175,
@@ -51,32 +61,19 @@ def _levelx_config(*, lane_change: bool = False) -> DatasetConfig:
             else None,
         ),
         screening=minimum_observations_screening(2),
-        map=MapConfig(extraction=FullMapExtraction()),
-    )
-
-
-def _highd_config() -> DatasetConfig:
-    return DatasetConfig(
-        scenes=scenes_config(
-            horizon_frames=175,
-            sample_time=1 / 25,
-            window_step=25,
-            resample=linear_resample(up=2, down=5),
-            lane_change=lane_change_sampling(required_lane_changes=3, negative_keep_every=3),
-        ),
-        screening=minimum_observations_screening(2),
-        map=MapConfig(extraction=FullMapExtraction(), interpolation_distance=10),
+        map=map_config or MapConfig(extraction=FullMapExtraction()),
     )
 
 
 def _levelx_spec(
     name: str,
-    loader_cls: type[StandardLevelXLoader],
+    loader_cls: type[LevelXDataLoader],
     default_config: DatasetConfig,
     *,
-    lane_change_sampling_support: bool = False,
     min_frames: int,
     max_frames: int,
+    map_provider_factory: MapProviderFactory = _open_levelx_osm_resources,
+    time_block_split: bool = True,
 ) -> DatasetDescriptor:
     return DatasetDescriptor(
         name=name,
@@ -84,13 +81,13 @@ def _levelx_spec(
         default_config=default_config,
         tasks={"benchmark": benchmark_task(default_config.scenes, prediction_origin=50)},
         default_task="benchmark",
-        native_schema=StandardLevelXLoader.native_trajectory_schema(),
-        map_provider_factory=_open_levelx_osm_resources,
+        native_schema=loader_cls.native_trajectory_schema(),
+        map_provider_factory=map_provider_factory,
         feature_support=DatasetFeatureSupport(
             map=True,
-            lane_change_sampling=lane_change_sampling_support,
+            lane_change_sampling=default_config.scenes.lane_change is not None,
         ),
-        split_support=DatasetSplitSupport(scene=True, source=True, time_block=True),
+        split_support=DatasetSplitSupport(source=True, time_block=time_block_split),
         temporal_support=temporal_support(
             source_unit="recording",
             min_frames=min_frames,
@@ -100,25 +97,18 @@ def _levelx_spec(
     )
 
 
-_HIGHD_CONFIG = _highd_config()
-
 DATASET_DESCRIPTORS = {
-    "highd": DatasetDescriptor(
-        name="highd",
-        loader_cls=HighDLoader,
-        default_config=_HIGHD_CONFIG,
-        tasks={"benchmark": benchmark_task(_HIGHD_CONFIG.scenes, prediction_origin=50)},
-        default_task="benchmark",
-        native_schema=HighDLoader.native_trajectory_schema(),
-        feature_support=DatasetFeatureSupport(map=True, lane_change_sampling=True),
-        split_support=DatasetSplitSupport(scene=True, source=True),
-        temporal_support=temporal_support(
-            source_unit="recording",
-            min_frames=9729,
-            max_frames=31274,
-            enabled_by_default=True,
+    "highd": _levelx_spec(
+        "highd",
+        HighDLoader,
+        _levelx_config(
+            lane_change=True,
+            map_config=MapConfig(extraction=FullMapExtraction(), interpolation_distance=10),
         ),
+        min_frames=9729,
+        max_frames=31274,
         map_provider_factory=_open_highd_resources,
+        time_block_split=False,
     ),
     "ind": _levelx_spec(
         "ind",
@@ -131,7 +121,6 @@ DATASET_DESCRIPTORS = {
         "exid",
         ExiDLoader,
         _levelx_config(lane_change=True),
-        lane_change_sampling_support=True,
         min_frames=1332,
         max_frames=43534,
     ),

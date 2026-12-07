@@ -49,9 +49,8 @@ The built-in backends are:
 
 | Backend  | Purpose                                                                                         |
 | -------- | ----------------------------------------------------------------------------------------------- |
+| `packed` | Writes each scene as one contiguous block in worker part files, optionally zstd-compressed.   |
 | `pickle` | Writes one pickled `SceneRecord` per scene. No extra dependency.                                |
-| `mds`    | Writes Mosaic Streaming shards and `index.json` files. Requires `prejectory[mds]`.               |
-| `zarr`   | Writes chunked worker-local Zarr shards with indexed scene access. Requires `prejectory[zarr]`.  |
 | `null`   | Runs the full pipeline but does not persist scene data. Useful for validation and benchmarking. |
 
 Two defaults are easy to miss:
@@ -72,9 +71,9 @@ Scene data is then written under split directories:
 
 The backend decides what goes inside each split directory:
 
+- `packed` writes `part-*.bin` files with `part-*.index.npy` and `part-*.offset.npy`
+  indexes, plus a `format.json`
 - `pickle` writes `*.pkl` files
-- `mds` writes shard files plus `index.json`
-- `zarr` writes `part-*.zarr` worker shards
 - `null` writes no scene files
 
 The manifest is written as JSON at the output root. It records the produced splits, storage backend,
@@ -93,12 +92,12 @@ Semantic labels and encoded arrays use different names:
 - `agent_category` is the semantic DataFrame column before record encoding
 - `agent_ids` preserves the source identifier corresponding to each tensor row
 - `agent_types` is the encoded per-agent integer array in `SceneRecord`
-- `EdgeType` and map node types are semantic map labels during map construction
-- `map_edge_types` and `map_node_types` are encoded arrays in `SceneRecord`
+- `EdgeType` is the semantic map label during map construction
+- `map_edge_types` is the encoded edge-type array in `SceneRecord`
 
 ## Readers and adapters
 
 All backends feed the same reader-side mental model:
 
-- `PickleReader`, `MDSReader`, and `ZarrReader` yield framework-neutral `SceneRecord` objects
+- `PackedReader` and `PickleReader` yield framework-neutral `SceneRecord` objects
 - `TorchSceneDataset` and `HeteroSceneDataset` build on top of readers.

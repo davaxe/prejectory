@@ -31,10 +31,6 @@
 
 ## ::: prejectory.config.LaneChangePatch
 
-## ::: prejectory.config.MDSOutputConfig
-
-## ::: prejectory.config.MDSOutputPatch
-
 ## ::: prejectory.config.MapConfig
 
 ## ::: prejectory.config.MapEdgeTypeRules
@@ -50,6 +46,10 @@
 ## ::: prejectory.config.OutputConfig
 
 ## ::: prejectory.config.OutputPatch
+
+## ::: prejectory.config.PackedOutputConfig
+
+## ::: prejectory.config.PackedOutputPatch
 
 ## ::: prejectory.config.PreserveNativeAssign
 

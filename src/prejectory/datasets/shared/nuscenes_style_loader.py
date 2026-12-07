@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from functools import cached_property
 from itertools import starmap
 from typing import TYPE_CHECKING, Any, ClassVar, override
 
@@ -38,7 +39,7 @@ class NuScenesStyleLoader(SceneLoader[str, NuScenesStyleLoaderOptions]):
     metadata_dir_parts: ClassVar[tuple[tuple[str, ...], ...]] = ()
     native_splits: ClassVar[tuple[DatasetSplit, ...]] = ()
     source_identifier_field: ClassVar[str] = "name"
-    source_data_field: ClassVar[str] = "token"
+    """Scene-row field used as the public `DatasetSource` identifier."""
     bad_first_step_threshold_meters: ClassVar[float | None] = None
 
     def __init__(
@@ -48,11 +49,13 @@ class NuScenesStyleLoader(SceneLoader[str, NuScenesStyleLoaderOptions]):
         map_provider: MapProvider | None = None,
     ) -> None:
         super().__init__(data_root=data_root, request=request, map_provider=map_provider)
-        self._schemas: dict[str, pl.Schema | None] = _SCHEMAS
-        self._sources: dict[DatasetSplit, list[DatasetSource[str]]] | None = None
+        self._metadata_dirs: tuple[Path, ...] = tuple(
+            starmap(self.root.joinpath, self.metadata_dir_parts)
+        )
         self._scene_cache: dict[str, pl.DataFrame] = {}
 
-    def _build_sources_manifest(self) -> dict[DatasetSplit, list[DatasetSource[str]]]:
+    @cached_property
+    def _sources(self) -> dict[DatasetSplit, list[DatasetSource[str]]]:
         sources: dict[DatasetSplit, list[DatasetSource[str]]] = {
             split: [] for split in self.native_splits
         }
@@ -71,8 +74,8 @@ class NuScenesStyleLoader(SceneLoader[str, NuScenesStyleLoaderOptions]):
                 continue
             sources[self.split_from_scene_row(row)].append(
                 DatasetSource(
-                    identifier=self.source_identifier_from_scene_row(row),
-                    payload=self.source_data_from_scene_row(row),
+                    identifier=str(row[self.source_identifier_field]),
+                    payload=str(row["token"]),
                     map_key=log_to_map.get(str(row["log_token"])),
                 ),
             )
@@ -80,14 +83,10 @@ class NuScenesStyleLoader(SceneLoader[str, NuScenesStyleLoaderOptions]):
 
     @override
     def iter_sources_for(self, split: DatasetSplit) -> Iterable[DatasetSource[str]]:
-        if self._sources is None:
-            self._sources = self._build_sources_manifest()
         yield from self._sources.get(split, [])
 
     @override
     def count_sources_for(self, split: DatasetSplit) -> int | None:
-        if self._sources is None:
-            self._sources = self._build_sources_manifest()
         return len(self._sources.get(split, []))
 
     @override
@@ -112,9 +111,15 @@ class NuScenesStyleLoader(SceneLoader[str, NuScenesStyleLoaderOptions]):
     def _ensure_dataset_loaded(self) -> None:
         if self._scene_cache:
             return
-        dfs = {name: self._load_table(name, schema) for name, schema in self._schemas.items()}
+        dfs = {name: self._load_table(name) for name in _SCHEMAS}
         timeline_lf = build_scene_timeline(dfs["sample"], dfs["scene"], dfs["log"])
-        timeline_lf = self.prepare_timeline(timeline_lf, dfs["sample_data"], dfs["ego_pose"])
+        if self.bad_first_step_threshold_meters is not None:
+            timeline_lf = drop_first_samples_with_large_ego_jump(
+                timeline_lf,
+                dfs["sample_data"],
+                dfs["ego_pose"],
+                threshold_meters=self.bad_first_step_threshold_meters,
+            )
         ego_lf = extract_ego_tracks(timeline_lf, dfs["sample_data"], dfs["ego_pose"])
         agents_lf = extract_agent_tracks(
             timeline_lf,
@@ -134,62 +139,28 @@ class NuScenesStyleLoader(SceneLoader[str, NuScenesStyleLoaderOptions]):
         raw_partitions = combined_df.partition_by("scene_token", as_dict=True)
         self._scene_cache = {key[0]: df for key, df in raw_partitions.items()}
 
-    def metadata_dirs(self) -> tuple[Path, ...]:
-        """Return the dataset metadata roots resolved under `self.root`."""
-        return tuple(starmap(self.root.joinpath, self.metadata_dir_parts))
-
-    def prepare_timeline(
-        self,
-        timeline_lf: pl.LazyFrame,
-        sample_data_lf: pl.LazyFrame,
-        ego_pose_lf: pl.LazyFrame,
-    ) -> pl.LazyFrame:
-        """Apply dataset-specific timeline cleanup before track extraction."""
-        if self.bad_first_step_threshold_meters is None:
-            return timeline_lf
-        return drop_first_samples_with_large_ego_jump(
-            timeline_lf,
-            sample_data_lf,
-            ego_pose_lf,
-            threshold_meters=self.bad_first_step_threshold_meters,
-        )
-
     def _load_json_records(self, name: str) -> list[dict[str, Any]]:
         records: list[dict[str, Any]] = []
-        for data_dir in self.metadata_dirs():
+        for data_dir in self._metadata_dirs:
             with (data_dir / f"{name}.json").open("r", encoding="utf-8") as f:
                 records.extend(json.load(f))
         return records
 
-    def _load_table(self, name: str, schema: pl.Schema | None = None) -> pl.LazyFrame:
-        tables = [load_cached_table(name, data_dir, schema) for data_dir in self.metadata_dirs()]
+    def _load_table(self, name: str) -> pl.LazyFrame:
+        tables = [
+            pl.read_json(data_dir / f"{name}.json", schema=_SCHEMAS[name]).lazy()
+            for data_dir in self._metadata_dirs
+        ]
         if len(tables) == 1:
             return tables[0]
-        combined = pl.concat(tables, how="vertical")
-        if schema is not None and "token" in schema:
-            return combined.unique(subset=["token"], maintain_order=True)
-        return combined
+        # Tables repeated across metadata roots (e.g. categories) are deduplicated by token.
+        return pl.concat(tables, how="vertical").unique(subset=["token"], maintain_order=True)
 
     @staticmethod
     def split_from_scene_row(row: dict[str, Any]) -> DatasetSplit:
         """Resolve the dataset split for one raw scene metadata row."""
         msg = f"{type(row).__name__} split resolution is not implemented."
         raise NotImplementedError(msg)
-
-    @classmethod
-    def source_identifier_from_scene_row(cls, row: dict[str, Any]) -> str:
-        """Return the public DatasetSource identifier for one scene row."""
-        return str(row[cls.source_identifier_field])
-
-    @classmethod
-    def source_data_from_scene_row(cls, row: dict[str, Any]) -> str:
-        """Return the loader-internal DatasetSource payload for one scene row."""
-        return str(row[cls.source_data_field])
-
-
-def load_cached_table(name: str, base_dir: Path, schema: pl.Schema | None = None) -> pl.LazyFrame:
-    """Load one JSON metadata table lazily with an optional schema."""
-    return pl.read_json(base_dir / f"{name}.json", schema=schema).lazy()
 
 
 def build_scene_timeline(
@@ -341,7 +312,7 @@ def extract_agent_tracks(
     )
 
 
-_SCHEMAS: dict[str, pl.Schema | None] = {
+_SCHEMAS: dict[str, pl.Schema] = {
     "scene": pl.Schema({
         "token": pl.String,
         "log_token": pl.String,

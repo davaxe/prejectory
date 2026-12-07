@@ -19,43 +19,33 @@ if TYPE_CHECKING:
     from prejectory.core.scene import TrajectorySchema
 
 
-_NATIVE_SPLITS = (DatasetSplit.TRAIN, DatasetSplit.VAL, DatasetSplit.TEST)
+_SPLIT_DIRS: dict[DatasetSplit, tuple[str, ...]] = {
+    DatasetSplit.TRAIN: ("train",),
+    DatasetSplit.VAL: ("val",),
+    DatasetSplit.TEST: ("test_multi-agent", "test_conditional-multi-agent"),
+}
 
 
 class InteractionLoader(SceneLoader[Path, NoLoaderOptions]):
     """Loader for the INTERACTION dataset."""
 
-    def _sources_from_dir(self, data_dir: Path) -> Iterable[DatasetSource[Path]]:
-        if not data_dir.is_dir():
-            return
-        for file in sorted(data_dir.glob("*.csv")):
-            yield DatasetSource(
-                identifier=file.stem,
-                payload=file,
-                map_key=file.stem.rstrip(self._strip(file.stem)),
-            )
-
-    @staticmethod
-    def _strip(file: str) -> str:
-        """Strip the suffix from a file name to get the map key."""
-        if "train" in file:
-            return "_train"
-        if "val" in file:
-            return "_val"
-        if "obs" in file:
-            return "_obs"
-        msg = f"Unexpected file name: {file}"
-        raise ValueError(msg)
-
     @override
     def iter_sources_for(self, split: DatasetSplit) -> Iterable[DatasetSource[Path]]:
-        if split is DatasetSplit.TRAIN:
-            yield from self._sources_from_dir(self.root / "train")
-        elif split is DatasetSplit.VAL:
-            yield from self._sources_from_dir(self.root / "val")
-        elif split is DatasetSplit.TEST:
-            yield from self._sources_from_dir(self.root / "test_multi-agent")
-            yield from self._sources_from_dir(self.root / "test_conditional-multi-agent")
+        for name in _SPLIT_DIRS[split]:
+            data_dir = self.root / name
+            if not data_dir.is_dir():
+                continue
+            for file in sorted(data_dir.glob("*.csv")):
+                yield DatasetSource(
+                    identifier=file.stem,
+                    payload=file,
+                    map_key=file.stem.removesuffix(_map_key_suffix(file.stem)),
+                )
+
+    @override
+    def count_sources_for(self, split: DatasetSplit) -> int | None:
+        data_dirs = (self.root / name for name in _SPLIT_DIRS[split])
+        return sum(sum(1 for _ in d.glob("*.csv")) for d in data_dirs if d.is_dir())
 
     @override
     def load_source(self, source: DatasetSource[Path]) -> Iterable[LoadedSourceFrame]:
@@ -76,18 +66,8 @@ class InteractionLoader(SceneLoader[Path, NoLoaderOptions]):
             .drop("agent_type", "yaw_rad")
         )
 
-        for _, group in data.collect().group_by(["case_id"]):
+        for _, group in data.collect().group_by(["case_id"], maintain_order=True):
             yield LoadedSourceFrame(frame=group.lazy().drop("case_id"))
-
-    @override
-    def count_sources_for(self, split: DatasetSplit) -> int | None:
-        if split is DatasetSplit.TRAIN:
-            return self._count_sources(self.root / "train")
-        if split is DatasetSplit.VAL:
-            return self._count_sources(self.root / "val")
-        return self._count_sources(self.root / "test_multi-agent") + self._count_sources(
-            self.root / "test_conditional-multi-agent",
-        )
 
     @classmethod
     @override
@@ -110,11 +90,17 @@ class InteractionLoader(SceneLoader[Path, NoLoaderOptions]):
             .otherwise(AgentCategory.UNKNOWN.value)
         )
 
-    @staticmethod
-    def _count_sources(data_dir: Path) -> int:
-        if not data_dir.is_dir():
-            return 0
-        return sum(1 for _ in data_dir.rglob("*.csv"))
+
+def _map_key_suffix(stem: str) -> str:
+    """Return the split suffix stripped from a file stem to get its map key."""
+    if "train" in stem:
+        return "_train"
+    if "val" in stem:
+        return "_val"
+    if "obs" in stem:
+        return "_obs"
+    msg = f"Unexpected file name: {stem}"
+    raise ValueError(msg)
 
 
 _SCHEMA = pl.Schema({

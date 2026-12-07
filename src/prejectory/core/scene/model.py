@@ -71,17 +71,13 @@ class Scene:
         split_assignment: DatasetSplit | None = None,
         dataset: str | None = None,
         passed_agent_ids: frozenset[int] | None = None,
-        cast_schema: bool = True,
         ego_agent_id: int | None = None,
     ) -> Scene:
-        """Create a scene with optional schema casting.
+        """Create a scene, casting the frame to the schema's physical dtypes.
 
-        Parameters reflect the fields of `Scene` but with an additional
-        `cast_schema` flag that controls whether the input frame should be cast
-        to match the expected physical schema of the provided trajectory schema.
-        This allows loaders to provide frames that may have compatible but not
-        exactly matching schemas, while ensuring that the resulting `Scene`
-        instance adheres to the expected schema for downstream processing.
+        Parameters reflect the fields of `Scene`. Loaders may provide frames
+        with compatible but not exactly matching dtypes; the frame is cast to
+        the physical schema of `schema` before validation.
 
         Parameters
         ----------
@@ -110,15 +106,11 @@ class Scene:
         passed_agent_ids : frozenset of int or None, optional
             Optional set of agents that passed screening and should be explictly
             added to the scene metadata.
-        cast_schema : bool, optional
-            Whether to cast the input frame to match the expected physical
-            schema or to assume it already matches. Default is `True`.
         ego_agent_id : int or None, optional
             Optional ID of the ego vehicle in this scene, if applicable.
 
         """
-        if cast_schema:
-            frame = _cast_to_schema(frame, schema.physical)
+        frame = _cast_to_schema(frame, schema.physical)
 
         return cls(
             frame=frame,
@@ -163,11 +155,16 @@ class Scene:
         if self.schema == schema and _matches_physical_schema(self.frame.schema, schema.physical):
             return self
 
-        return convert_scene(self, schema)
-
-    def with_split_assignment(self, split_assignment: DatasetSplit | None) -> Scene:
-        """Return a copy with the given split assignment."""
-        return replace(self, split_assignment=split_assignment)
+        return replace(
+            self,
+            frame=_convert_frame(
+                self.frame,
+                source=self.schema,
+                target=schema,
+                sample_time=self.sample_time,
+            ),
+            schema=schema,
+        )
 
     @override
     def __repr__(self) -> str:
@@ -183,20 +180,6 @@ class Scene:
             f"frame=DataFrame({rows} rows x {cols} cols)"
             ")"
         )
-
-
-def convert_scene(scene: Scene, target: TrajectorySchema = CANONICAL) -> Scene:
-    """Convert a scene to the requested schema."""
-    return replace(
-        scene,
-        frame=_convert_frame(
-            scene.frame,
-            source=scene.schema,
-            target=target,
-            sample_time=scene.sample_time,
-        ),
-        schema=target,
-    )
 
 
 def derived_trajectory_fields(

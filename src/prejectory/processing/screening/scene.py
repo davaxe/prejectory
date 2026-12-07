@@ -8,6 +8,7 @@ import polars as pl
 from pydantic import Field, field_validator, model_validator
 
 from prejectory.core.categories import AgentCategory, AgentCategoryInput, AgentCategoryLike
+from prejectory.processing.columns import FRAME
 from prejectory.processing.screening.base import (
     AgentCategorySelector,
     CountRange,
@@ -97,7 +98,7 @@ class SceneRequireFrames(SceneCheckRuleBase):
         """Return the scene-pass expression for the required frame set."""
         relative_frame = ctx.relative_frame()
         required = relative_frame.filter(relative_frame.is_in(self.frames)).n_unique()
-        return ctx.over_scene_window(required) == len(self.frames)
+        return (required) == len(self.frames)
 
 
 class SceneRequireWindow(SceneCheckRuleBase):
@@ -120,7 +121,7 @@ class SceneRequireWindow(SceneCheckRuleBase):
         """Return the scene-pass expression for the required window coverage."""
         relative_frame = ctx.relative_frame()
         in_window = relative_frame.is_between(self.start_frame, self.end_frame, closed="both")
-        covered_frames = ctx.over_scene_window(relative_frame.filter(in_window).n_unique())
+        covered_frames = relative_frame.filter(in_window).n_unique()
         required_coverage = round((self.end_frame - self.start_frame + 1) * self.min_fraction)
         return covered_frames >= required_coverage
 
@@ -135,9 +136,9 @@ class SceneMaxMissingFrames(SceneCheckRuleBase):
     @override
     def predicate_expr(self, ctx: ScreeningContext) -> pl.Expr:
         """Return the scene-pass expression for the missing-frame budget."""
-        frame = pl.col(ctx.columns.frame).filter(ctx.selector_mask(self.selector))
-        unique_frame_count = ctx.over_scene_window(frame.n_unique())
-        frame_span = ctx.over_scene_window(frame.max() - frame.min() + 1)
+        frame = pl.col(FRAME).filter(ctx.selector_mask(self.selector))
+        unique_frame_count = frame.n_unique()
+        frame_span = frame.max() - frame.min() + 1
         return (frame_span - unique_frame_count) <= self.maximum
 
 

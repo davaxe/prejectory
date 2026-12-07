@@ -9,7 +9,6 @@ import pytest
 
 from prejectory.core import AgentCategory
 from prejectory.core.functional.resample import ResampleSpec, resample
-from prejectory.processing.columns import TrajectoryColumns
 from prejectory.processing.loading.assigner import StatelessWeightedAssigner
 from prejectory.processing.screening import (
     AgentCategorySelector,
@@ -30,23 +29,18 @@ def _screen_scene(
     df: pl.DataFrame,
     rules: ScreeningRuleSet | None,
     *,
-    columns: TrajectoryColumns,
     scene_group_by: str | Sequence[str] | None = None,
 ) -> pl.DataFrame:
     if rules is None:
         return df
 
     if scene_group_by is None:
-        result = screen_data(df, rules, columns=columns)
+        result = screen_data(df, rules)
         return result.frame if result.passes_scene else df.clear()
 
     group_columns = [scene_group_by] if isinstance(scene_group_by, str) else list(scene_group_by)
     groups = df.partition_by(group_columns, maintain_order=True, as_dict=False)
-    kept = [
-        result.frame
-        for group in groups
-        if (result := screen_data(group, rules, columns=columns)).passes_scene
-    ]
+    kept = [result.frame for group in groups if (result := screen_data(group, rules)).passes_scene]
     return pl.concat(kept) if kept else df.clear()
 
 
@@ -55,7 +49,7 @@ def test_exclude_categories_removes_matches() -> None:
         "scene": [1, 1, 1],
         "id": [1, 2, 3],
         "frame": [0, 0, 0],
-        "category": [AgentCategory.CAR, AgentCategory.UNIMPORTANT, AgentCategory.BUS],
+        "agent_category": [AgentCategory.CAR, AgentCategory.UNIMPORTANT, AgentCategory.BUS],
     })
     rules = ScreeningRuleSet.define(
         cleanup_rules=[cleanup.ExcludeCategories.define(categories=[AgentCategory.UNIMPORTANT])],
@@ -65,7 +59,6 @@ def test_exclude_categories_removes_matches() -> None:
         df,
         rules,
         scene_group_by="scene",
-        columns=TrajectoryColumns(category="category"),
     )
 
     assert screened["id"].to_list() == [1, 3]
@@ -76,7 +69,7 @@ def test_cleanup_stats_capture_removed_rows_and_agents() -> None:
         "scene": [1, 1, 1, 1, 1, 1],
         "id": [1, 1, 1, 2, 2, 2],
         "frame": [0, 1, 2, 0, 1, 2],
-        "category": [
+        "agent_category": [
             AgentCategory.CAR,
             AgentCategory.CAR,
             AgentCategory.CAR,
@@ -89,7 +82,7 @@ def test_cleanup_stats_capture_removed_rows_and_agents() -> None:
         cleanup_rules=[cleanup.ExcludeCategories.define(categories=[AgentCategory.UNIMPORTANT])],
     )
 
-    result = screen_data(df, rules, columns=TrajectoryColumns(category="category"))
+    result = screen_data(df, rules)
     cleanup_stats = result.cleanup
 
     assert cleanup_stats is not None
@@ -99,8 +92,6 @@ def test_cleanup_stats_capture_removed_rows_and_agents() -> None:
     assert cleanup_stats.agents_before == 2
     assert cleanup_stats.agents_after == 1
     assert cleanup_stats.agents_removed == 1
-    assert len(cleanup_stats.by_rule) == 1
-    assert cleanup_stats.by_rule[0].rule_name == "cleanup_exclude"
     assert result.frame["id"].to_list() == [1, 1, 1]
 
 
@@ -108,7 +99,7 @@ def test_screening_result_carries_cleanup_metadata_without_internal_columns() ->
     df = pl.DataFrame({
         "id": [1, 1, 1, 2, 2, 2],
         "frame": [0, 1, 2, 0, 1, 2],
-        "category": [
+        "agent_category": [
             AgentCategory.CAR,
             AgentCategory.CAR,
             AgentCategory.CAR,
@@ -121,7 +112,7 @@ def test_screening_result_carries_cleanup_metadata_without_internal_columns() ->
         cleanup_rules=[cleanup.ExcludeCategories.define(categories=[AgentCategory.UNIMPORTANT])],
     )
 
-    result = screen_data(df, rules, columns=TrajectoryColumns(category="category"))
+    result = screen_data(df, rules)
 
     assert result.passes_scene
     assert result.cleanup is not None
@@ -151,14 +142,13 @@ def test_tolerance_marks_failed_agents() -> None:
         ],
     )
 
-    strict_result = _screen_scene(df, strict, scene_group_by="scene", columns=TrajectoryColumns())
+    strict_result = _screen_scene(df, strict, scene_group_by="scene")
     tolerant_result = _screen_scene(
         df,
         tolerant,
         scene_group_by="scene",
-        columns=TrajectoryColumns(),
     )
-    tolerant_metadata = screen_data(df, tolerant, columns=TrajectoryColumns())
+    tolerant_metadata = screen_data(df, tolerant)
 
     assert strict_result.is_empty()
     assert len(tolerant_result) == len(df)
@@ -172,8 +162,8 @@ def test_require_keeps_scene_with_enough_agents() -> None:
         agent_rules=[agent.MinObservations(minimum=2, require=PassingRequirement(absolute=2))],
     )
 
-    result = _screen_scene(df, rules, scene_group_by="scene", columns=TrajectoryColumns())
-    metadata = screen_data(df, rules, columns=TrajectoryColumns())
+    result = _screen_scene(df, rules, scene_group_by="scene")
+    metadata = screen_data(df, rules)
 
     assert len(result) == len(df)
     assert metadata.passes_scene
@@ -192,8 +182,8 @@ def test_require_frames_marks_agents_using_scene_relative_frames() -> None:
         ],
     )
 
-    result = _screen_scene(df, rules, scene_group_by="scene", columns=TrajectoryColumns())
-    metadata = screen_data(df, rules, columns=TrajectoryColumns())
+    result = _screen_scene(df, rules, scene_group_by="scene")
+    metadata = screen_data(df, rules)
 
     assert len(result) == len(df)
     assert metadata.passes_scene
@@ -209,8 +199,8 @@ def test_require_frames_uses_pre_cleanup_scene_start() -> None:
         ],
     )
 
-    result = _screen_scene(df, rules, scene_group_by="scene", columns=TrajectoryColumns())
-    metadata = screen_data(df, rules, columns=TrajectoryColumns())
+    result = _screen_scene(df, rules, scene_group_by="scene")
+    metadata = screen_data(df, rules)
 
     assert result["id"].unique().to_list() == [2]
     assert metadata.passes_scene
@@ -223,7 +213,7 @@ def test_require_relative_filters_scene() -> None:
         agent_rules=[agent.MinObservations(minimum=2, require=PassingRequirement(relative=0.75))],
     )
 
-    result = _screen_scene(df, rules, scene_group_by="scene", columns=TrajectoryColumns())
+    result = _screen_scene(df, rules, scene_group_by="scene")
 
     assert result.is_empty()
 
@@ -244,7 +234,6 @@ def test_require_and_tolerance_both_apply() -> None:
         df,
         ScreeningRuleSet.define(agent_rules=[rule]),
         scene_group_by="scene",
-        columns=TrajectoryColumns(),
     )
 
     assert result.is_empty()
@@ -255,7 +244,7 @@ def test_require_fails_without_matches() -> None:
         "scene": [1, 1],
         "id": [1, 1],
         "frame": [0, 1],
-        "category": [AgentCategory.CAR, AgentCategory.CAR],
+        "agent_category": [AgentCategory.CAR, AgentCategory.CAR],
     })
     rules = ScreeningRuleSet.define(
         agent_rules=[
@@ -271,7 +260,6 @@ def test_require_fails_without_matches() -> None:
         df,
         rules,
         scene_group_by="scene",
-        columns=TrajectoryColumns(category="category"),
     )
 
     assert result.is_empty()
@@ -292,7 +280,7 @@ def test_scene_agent_range_filters_scenes() -> None:
     })
 
     rules = ScreeningRuleSet.define(scene_rules=[scene.AgentRange(minimum=2, maximum=2)])
-    screened = _screen_scene(df, rules, scene_group_by="scene", columns=TrajectoryColumns())
+    screened = _screen_scene(df, rules, scene_group_by="scene")
 
     assert screened["scene"].unique().to_list() == [1]
 
@@ -301,7 +289,7 @@ def test_screening_result_reports_scene_pass() -> None:
     df = pl.DataFrame({"id": [20, 21, 22], "frame": [0, 0, 0]})
 
     rules = ScreeningRuleSet.define(scene_rules=[scene.AgentRange(minimum=2, maximum=2)])
-    result = screen_data(df, rules, columns=TrajectoryColumns())
+    result = screen_data(df, rules)
 
     assert not result.passes_scene
 
@@ -315,13 +303,13 @@ def test_agent_min_distance() -> None:
     })
 
     rules = ScreeningRuleSet.define(cleanup_rules=[agent.MinDistance(minimum=14)])
-    screened = _screen_scene(df, rules, columns=TrajectoryColumns(x="x", y="y"))
+    screened = _screen_scene(df, rules)
     assert screened["id"].unique().to_list() == [3]
 
     rules = ScreeningRuleSet.define(
         agent_rules=[agent.MinDistance(minimum=14, tolerance=Tolerance(absolute=2))],
     )
-    screened = _screen_scene(df, rules, columns=TrajectoryColumns(x="x", y="y"))
+    screened = _screen_scene(df, rules)
     assert screened["id"].unique().to_list() == [1, 2, 3]
 
 

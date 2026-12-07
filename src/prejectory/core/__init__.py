@@ -33,8 +33,6 @@ from prejectory.core.scene import (
     Scene,
     TrajectoryField,
     TrajectorySchema,
-    available_trajectory_schema_names,
-    available_trajectory_schemas,
     get_trajectory_schema,
 )
 
@@ -56,8 +54,6 @@ __all__ = [
     "SharedMapGraph",
     "TrajectoryField",
     "TrajectorySchema",
-    "available_trajectory_schema_names",
-    "available_trajectory_schemas",
     "errors",
     "get_trajectory_schema",
 ]

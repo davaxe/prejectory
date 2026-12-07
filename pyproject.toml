@@ -55,18 +55,23 @@ prejectory = "prejectory.__main__:main"
 # viz = ["prejectory-viz"]
 waymo = ["protobuf>=4.25.8"]
 ad4che = ["opencv-python"]
-mds = ["streaming-community>=0.14.2,<0.15"]
-zarr = ["zarr>=3.1,<4"]
+# Compressed packed output; Python 3.14+ uses the standard library instead.
+zstd = ["zstandard>=0.23; python_version < '3.14'"]
 torch = ["torch>=2.0.0"]
 pyg = ["torch>=2.0.0", "torch-geometric>=2.7.0"]
 cli = ["typer>=0.24.1"]
 
 [dependency-groups]
-test = ["coverage>=7.13.5", "pytest>=7.0", "pytest-benchmark[histogram]>=5.1"]
+test = [
+  "coverage>=7.13.5",
+  "pytest>=7.0",
+  "pytest-benchmark[histogram]>=5.1",
+  "zstandard>=0.23",
+]
 
 lint = ["ruff>=0.11"]
 
-typecheck = ["basedpyright>=1.0.0", "scipy-stubs", "ty>=0.0.99"]
+typecheck = ["scipy-stubs", "ty>=1.1.0"]
 
 build = ["build>=1.2.2", "twine>=6.2.0"]
 
@@ -104,10 +109,6 @@ filterwarnings = [
 [tool.coverage.run]
 branch = true
 omit = ["src/prejectory/datasets/*/protos/*.py"]
-
-[tool.ty.src]
-# Match generated protobuf modules and proto directories at any depth.
-exclude = ["**/*_pb2.py", "**/*_pb2_grpc.py", "**/*_pb2.pyi", "**/protos/**"]
 
 [tool.coverage.report]
 show_missing = true
@@ -171,33 +172,24 @@ skip-magic-trailing-comma = false
 [tool.ruff.lint.isort]
 split-on-trailing-comma = false
 
-[tool.basedpyright]
-pythonVersion = "3.12"
-pythonPlatform = "All"
-typeCheckingMode = "recommended"
-include = ["src", "tests"]
-exclude = [
-    "protos",
-    "**/protos",
-    "**/*_pb2.py",
-    "**/*_pb2.pyi",
-    "**/*_pb2_grpc.py",
-]
-ignore = [
-    "protos",
-    "**/protos",
-    "**/*_pb2.py",
-    "**/*_pb2.pyi",
-    "**/*_pb2_grpc.py",
-]
-reportAny = false
-reportExplicitAny = false
-reportMissingTypeStubs = false
-reportPrivateImportUsage = false
-reportUnknownMemberType = false
+[tool.ty.environment]
+python-version = "3.12"
+# Check against every platform, not only the one running ty.
+python-platform = "all"
 
-[tool.uv]
-override-dependencies = ["mosaicml-streaming ; sys_platform == 'never'"]
+[tool.ty.src]
+include = ["src", "tests", "examples"]
+# Match generated protobuf modules and proto directories at any depth.
+exclude = ["**/*_pb2.py", "**/*_pb2_grpc.py", "**/*_pb2.pyi", "**/protos/**"]
+
+[tool.ty.rules]
+# Opt-in rules. CI runs with --error-on-warning, so these fail the build.
+missing-override-decorator = "warn"
+missing-type-argument = "warn"
+possibly-unresolved-reference = "warn"
+possibly-missing-attribute = "warn"
+possibly-missing-import = "warn"
+blanket-ignore-comment = "warn"
 
 # [tool.uv.sources]
 # prejectory-viz = { path = "../prejectory-viz", editable = true }

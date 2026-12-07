@@ -124,14 +124,9 @@ jobs:
             command: uv run ruff check .
             all_extras: true
 
-          - name: Basedpyright
-            group: typecheck
-            command: uv run basedpyright src tests
-            all_extras: true
-
           - name: Ty
             group: typecheck
-            command: uv run ty check
+            command: uv run ty check --error-on-warning
             all_extras: true
 
           - name: Build package

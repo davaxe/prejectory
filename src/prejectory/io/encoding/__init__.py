@@ -1,23 +1,5 @@
 """Backend-independent helpers for encoding scenes into raw record models."""
 
-from prejectory.io.encoding.common import (
-    AnyMapRecord,
-    MapRecord,
-    MapRecordF32,
-    MapRecordF64,
-    empty_map_record,
-    encode_map_from_scene,
-    encode_scene_record,
-    encode_split_scene_record,
-)
+from prejectory.io.encoding.common import encode_scene_record, scene_encoder
 
-__all__ = [
-    "AnyMapRecord",
-    "MapRecord",
-    "MapRecordF32",
-    "MapRecordF64",
-    "empty_map_record",
-    "encode_map_from_scene",
-    "encode_scene_record",
-    "encode_split_scene_record",
-]
+__all__ = ["encode_scene_record", "scene_encoder"]

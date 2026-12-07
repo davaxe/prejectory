@@ -36,7 +36,7 @@ DATASET_DESCRIPTOR = DatasetDescriptor(
     native_schema=WaymoLoader.native_trajectory_schema(),
     supported_native_splits=(DatasetSplit.TRAIN, DatasetSplit.VAL, DatasetSplit.TEST),
     feature_support=DatasetFeatureSupport(map=True),
-    split_support=DatasetSplitSupport(scene=True),
+    split_support=DatasetSplitSupport(),
     temporal_support=temporal_support(
         source_unit="scenario",
         min_frames=11,
