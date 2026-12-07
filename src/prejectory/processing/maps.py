@@ -119,6 +119,7 @@ class FileMapProvider(MapProvider):
             str(key),
             self.config.min_distance,
             self.config.interpolation_distance,
+            removed_edge_types(self.config.edge_types),
         )
         return extract_configured_map(map_graph, scene, self.config)
 
@@ -129,10 +130,12 @@ def _build_map_file(
     key: str,
     min_distance: float | None,
     interpolation_distance: float | None,
+    skip_edge_types: frozenset[EdgeType],
 ) -> MapGraph:
     return open_builder(Path(key)).build(
         min_distance=min_distance,
         interpolation_distance=interpolation_distance,
+        skip_edge_types=skip_edge_types,
     )
 
 
@@ -252,6 +255,19 @@ def extract(
             return graph
 
 
+def removed_edge_types(edge_types: MapEdgeTypeRules | None) -> frozenset[EdgeType]:
+    """Return the edge types that `apply_edge_type_config` removes, judged after remapping."""
+    if edge_types is None:
+        return frozenset()
+
+    def is_removed(edge_type: EdgeType) -> bool:
+        target = edge_types.remap.get(edge_type, edge_type)
+        excluded = edge_types.include is not None and target not in edge_types.include
+        return excluded or target in edge_types.exclude
+
+    return frozenset(edge_type for edge_type in EdgeType if is_removed(edge_type))
+
+
 def apply_edge_type_config(map_graph: MapGraph, edge_types: MapEdgeTypeRules | None) -> MapGraph:
     """Apply edge-type remapping and filtering to a graph."""
     if edge_types is None or map_graph.num_edges == 0:
@@ -352,6 +368,7 @@ class MapGraphCompiler:
     """Compile semantic map features into a `MapGraph`."""
 
     options: MapBuildOptions
+    skip_edge_types: frozenset[EdgeType] = frozenset()
     _x: list[float] = field(default_factory=list, init=False)
     _y: list[float] = field(default_factory=list, init=False)
     _edge_src: list[int] = field(default_factory=list, init=False)
@@ -361,9 +378,12 @@ class MapGraphCompiler:
 
     def compile(self, features: Iterable[MapFeature]) -> MapGraph:
         """Compile semantic features into a `MapGraph`."""
+        skipped_path = False
         for feature in features:
             if isinstance(feature, PointFeature):
                 _ = self._add_node(*feature.point)
+            elif self._is_skipped(feature):
+                skipped_path = True
             else:
                 self._compile_path(feature)
 
@@ -373,11 +393,23 @@ class MapGraphCompiler:
         ])
         edge_indices = np.array([self._edge_src, self._edge_dst], dtype=np.int32)
         edge_types = np.array(self._edge_types, dtype=np.int32)
-        return MapGraph(
+        graph = MapGraph(
             edge_indices=edge_indices,
             node_positions=node_positions,
             edge_types=edge_types,
         )
+        # A skipped path would have added at least one edge, and removing an edge
+        # also removes the nodes that no kept edge uses; do the same here.
+        return _drop_unreferenced_nodes(graph) if skipped_path else graph
+
+    def _is_skipped(self, feature: PathFeature) -> bool:
+        if not self.skip_edge_types or len(feature.points) < 2:
+            return False
+        edge_types = _normalize_edge_types(
+            feature.edge_types,
+            len(feature.points) - 1 + int(feature.closed),
+        )
+        return all(edge_type in self.skip_edge_types for edge_type in edge_types)
 
     def _compile_path(self, feature: PathFeature) -> None:
         points = list(feature.points)
@@ -459,6 +491,23 @@ class MapGraphCompiler:
         self._edge_types.append(int(edge_type))
 
 
+def _drop_unreferenced_nodes(graph: MapGraph) -> MapGraph:
+    """Return `graph` without nodes that no edge references, as `MapGraph.filter_edges` does."""
+    if graph.num_edges == 0:
+        return MapGraph.empty()
+    node_mask = np.zeros(graph.num_nodes, dtype=bool)
+    node_mask[np.unique(graph.edge_indices)] = True
+    if node_mask.all():
+        return graph
+    remap = np.full(graph.num_nodes, -1, dtype=np.int32)
+    remap[node_mask] = np.arange(node_mask.sum(), dtype=np.int32)
+    return MapGraph(
+        node_positions=graph.node_positions[node_mask],
+        edge_indices=remap[graph.edge_indices],
+        edge_types=graph.edge_types,
+    )
+
+
 def _normalize_edge_types(
     edge_types: EdgeType | tuple[EdgeType, ...],
     n_edges: int,
@@ -531,11 +580,16 @@ class FeatureMapBuilder(ABC):
         self,
         min_distance: float | None = None,
         interpolation_distance: float | None = None,
+        skip_edge_types: frozenset[EdgeType] = frozenset(),
     ) -> MapGraph:
-        """Compile this builder's features into a map graph."""
+        """Compile this builder's features into a map graph.
+
+        Paths whose edges all have a type in `skip_edge_types` are left out,
+        with the same result as removing those edges after compiling.
+        """
         options = MapBuildOptions.from_distances(
             min_distance=min_distance,
             interpolation_distance=interpolation_distance,
         )
-        compiler = MapGraphCompiler(options)
+        compiler = MapGraphCompiler(options, skip_edge_types=skip_edge_types)
         return compiler.compile(self.iter_features())

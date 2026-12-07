@@ -2,15 +2,31 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
+import numpy as np
 import polars as pl
 import pytest
+from scipy.spatial import cKDTree
 
-from prejectory.config.models import LaneChangeConfig, ScenesConfig, ScreeningConfig, WindowConfig
-from prejectory.core import AgentCategory
+from prejectory.config.models import (
+    LaneChangeConfig,
+    MapEdgeTypeRules,
+    ScenesConfig,
+    ScreeningConfig,
+    WindowConfig,
+)
+from prejectory.core import AgentCategory, EdgeType
 from prejectory.core.functional.resample import ResampleSpec, resample
+from prejectory.core.maps import MapGraph
 from prejectory.processing.loading.assigner import StatelessWeightedAssigner
+from prejectory.processing.maps import (
+    FeatureMapBuilder,
+    PathFeature,
+    PointFeature,
+    apply_edge_type_config,
+    removed_edge_types,
+)
 from prejectory.processing.models import TrajectoryPipelinePlan
 from prejectory.processing.screening import (
     AgentCategorySelector,
@@ -25,7 +41,9 @@ from prejectory.processing.screening.screen import screen_data
 from prejectory.processing.trajectory import build_trajectory_processing_stages
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Sequence
+
+    from prejectory.processing.maps import MapFeature
 
 
 def _screen_scene(
@@ -452,3 +470,98 @@ def test_lane_change_candidates_dropped_before_screening_have_no_output() -> Non
 
     assert dropped > 0
     assert kept > 0
+
+
+class _FeatureList(FeatureMapBuilder):
+    def __init__(self, features: Sequence[MapFeature]) -> None:
+        self._features = features
+
+    @override
+    def iter_features(self) -> Iterable[MapFeature]:
+        return self._features
+
+
+_MAP_FEATURES: tuple[MapFeature, ...] = (
+    PointFeature(point=(-5.0, -5.0)),
+    PathFeature(points=((0.0, 0.0), (10.0, 0.0), (10.0, 0.4)), edge_types=EdgeType.VIRTUAL),
+    PathFeature(points=((0.0, 2.0), (12.0, 2.0)), edge_types=EdgeType.LINE_THIN_DOUBLE),
+    PathFeature(
+        points=((0.0, 4.0), (6.0, 4.0), (12.0, 4.0)),
+        edge_types=(EdgeType.VIRTUAL, EdgeType.LINE_THIN),
+    ),
+    PathFeature(
+        points=((0.0, 6.0), (3.0, 6.0), (3.0, 9.0)),
+        edge_types=EdgeType.VIRTUAL,
+        closed=True,
+    ),
+    PathFeature(points=((1.0, 1.0),), edge_types=EdgeType.VIRTUAL),
+    PathFeature(points=((0.0, 8.0), (7.0, 8.0)), edge_types=EdgeType.ROAD_BORDER),
+)
+
+
+@pytest.mark.parametrize(
+    ("features", "rules"),
+    [
+        (
+            _MAP_FEATURES,
+            MapEdgeTypeRules(
+                exclude=frozenset({EdgeType.VIRTUAL}),
+                remap={EdgeType.LINE_THIN_DOUBLE: EdgeType.LINE_THIN},
+            ),
+        ),
+        (
+            _MAP_FEATURES,
+            MapEdgeTypeRules(include=frozenset({EdgeType.LINE_THIN, EdgeType.ROAD_BORDER})),
+        ),
+        (_MAP_FEATURES, MapEdgeTypeRules(remap={EdgeType.LINE_THIN_DOUBLE: EdgeType.LINE_THIN})),
+        (_MAP_FEATURES, MapEdgeTypeRules(include=frozenset({EdgeType.PEDESTRIAN_MARKING}))),
+        (_MAP_FEATURES[:2], MapEdgeTypeRules(exclude=frozenset({EdgeType.VIRTUAL}))),
+    ],
+)
+def test_skipping_removed_edge_types_matches_filtering_after_compile(
+    features: tuple[MapFeature, ...], rules: MapEdgeTypeRules
+) -> None:
+    builder = _FeatureList(features)
+    expected = apply_edge_type_config(
+        builder.build(min_distance=0.5, interpolation_distance=2.5), rules
+    )
+    actual = apply_edge_type_config(
+        builder.build(
+            min_distance=0.5,
+            interpolation_distance=2.5,
+            skip_edge_types=removed_edge_types(rules),
+        ),
+        rules,
+    )
+
+    np.testing.assert_array_equal(actual.node_positions, expected.node_positions)
+    np.testing.assert_array_equal(actual.edge_indices, expected.edge_indices)
+    np.testing.assert_array_equal(actual.edge_types, expected.edge_types)
+    assert actual.edge_types.dtype == expected.edge_types.dtype
+
+
+def test_trajectory_buffer_matches_full_tree_search() -> None:
+    rng = np.random.default_rng(0)
+    positions = rng.uniform(-20.0, 20.0, size=(50, 2))
+    radius = 5.0
+    # Random nodes over a much larger area, plus nodes exactly `radius` away.
+    boundary = positions[:4] + np.array([
+        [radius, 0.0],
+        [-radius, 0.0],
+        [0.0, radius],
+        [0.0, -radius],
+    ])
+    nodes = np.vstack([rng.uniform(-200.0, 200.0, size=(5000, 2)), boundary])
+    edges = np.vstack([np.arange(len(nodes) - 1), np.arange(1, len(nodes))]).astype(np.int32)
+    graph = MapGraph(node_positions=nodes, edge_indices=edges)
+
+    expected_mask = np.zeros(len(nodes), dtype=bool)
+    for indices in cKDTree(nodes).query_ball_point(positions, r=radius):
+        expected_mask[indices] = True
+    expected = graph._subgraph_from_mask(expected_mask)  # ruff: ignore[private-member-access]
+    actual = graph.extract_trajectory_buffer(positions, radius)
+
+    assert expected_mask[-4:].all()
+    np.testing.assert_array_equal(actual.node_positions, expected.node_positions)
+    np.testing.assert_array_equal(actual.edge_indices, expected.edge_indices)
+    np.testing.assert_array_equal(actual.edge_types, expected.edge_types)
