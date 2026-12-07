@@ -32,6 +32,7 @@
   - INTERACTION train and val files load again with polars 2: only the test files have the
     `track_to_predict` and `interesting_agent` columns, which polars 2 no longer fills in.
 
+- Support Python 3.15, including all optional extras.
 - Require `polars>=2.0.0`.
 
 - Add the `packed` storage backend: each scene is one contiguous block in worker part files,

@@ -12,7 +12,6 @@ jobs:
   test:
     name: Tests / Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
-    continue-on-error: ${{ matrix.python-version == '3.15' }}
 
     strategy:
       fail-fast: false
@@ -41,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.14"]
+        python-version: ["3.14", "3.15"]
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -53,7 +52,7 @@ jobs:
           enable-cache: true
 
       - name: Install supported optional extras
-        run: uv sync --frozen --group test --all-extras --no-build-package numpy --no-build-package numcodecs
+        run: uv sync --frozen --group test --all-extras --no-build-package numpy
 
       - name: Run tests
         run: uv run --no-sync pytest tests --ignore=tests/benchmarks -m "not slow and not dataset"
