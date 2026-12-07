@@ -10,17 +10,7 @@ if TYPE_CHECKING:
 
 
 def sorted_files(directory: Path, suffix: str, *, in_subdirectories: bool = False) -> list[str]:
-    """Return the paths of files ending in `suffix`, sorted as `sorted(Path(...))` sorts them.
-
-    With `in_subdirectories`, files are taken from the directories directly
-    below `directory` (like `directory.glob("*/*<suffix>")`); otherwise from
-    `directory` itself (like `directory.glob("*<suffix>")`). A missing
-    directory yields no files.
-
-    `os.scandir` reads each directory once without building a `Path` per entry,
-    and sorting the plain names of each level avoids comparing `Path` objects,
-    which dominates for hundreds of thousands of files.
-    """
+    """Return the paths of files ending in `suffix`."""
     if not directory.is_dir():
         return []
     if not in_subdirectories:
