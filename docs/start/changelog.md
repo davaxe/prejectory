@@ -29,6 +29,10 @@
   - `task = "none"` is accepted in profiles as well as dataset entries.
   - Built-in dataset ids are pinned explicitly, so adding a dataset can no longer renumber the
     ids stored in existing exports.
+  - INTERACTION train and val files load again with polars 2: only the test files have the
+    `track_to_predict` and `interesting_agent` columns, which polars 2 no longer fills in.
+
+- Require `polars>=2.0.0`.
 
 - Add the `packed` storage backend: each scene is one contiguous block in worker part files,
   read through memory maps, with optional per-scene zstd compression via

@@ -51,8 +51,11 @@ class InteractionLoader(SceneLoader[Path, NoLoaderOptions]):
     def load_source(self, source: DatasetSource[Path]) -> Iterable[LoadedSourceFrame]:
         data = (
             pl
-            .scan_csv(source.payload, schema=_SCHEMA)
-            .drop("track_to_predict", "interesting_agent", "width", "length", "timestamp_ms")
+            # Only test files have `track_to_predict` and `interesting_agent`, so the
+            # schema overrides dtypes instead of requiring every column.
+            .scan_csv(source.payload, schema_overrides=_SCHEMA)
+            .drop(*_TEST_ONLY_COLUMNS, strict=False)
+            .drop("width", "length", "timestamp_ms")
             .rename({"frame_id": "frame", "track_id": "id", "psi_rad": "yaw_rad"})
             .with_columns(
                 pl.col("case_id").cast(pl.UInt32),
@@ -102,6 +105,9 @@ def _map_key_suffix(stem: str) -> str:
     msg = f"Unexpected file name: {stem}"
     raise ValueError(msg)
 
+
+_TEST_ONLY_COLUMNS: tuple[str, ...] = ("track_to_predict", "interesting_agent")
+"""Columns present in the test-split CSVs but not in train and val."""
 
 _SCHEMA = pl.Schema({
     "case_id": pl.Float64,
