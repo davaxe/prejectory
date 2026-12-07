@@ -7,8 +7,7 @@ The base `prejectory` package is intentionally small. Install it first, then add
 - Python `>=3.12`
 - `pip` or `uv`
 
-Python 3.12 through 3.14 are supported, including all optional extras. Python
-3.15 is experimental.
+Python 3.12 through 3.15 are supported, including all optional extras.
 
 ## Install the base package
 

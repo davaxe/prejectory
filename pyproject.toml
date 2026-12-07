@@ -7,8 +7,8 @@ name = "prejectory"
 version = "0.0.0"
 description = "Trajectory data processing toolkit for autonomous driving datasets"
 authors = [
-    { name = "Theodor Westny", email = "theodor.westny@liu.se" },
     { name = "David Axelsson", email = "david.axelsson@liu.se" },
+    { name = "Theodor Westny", email = "theodor.westny@liu.se" },
 ]
 readme = "README.md"
 license = "Apache-2.0"
@@ -38,6 +38,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Typing :: Typed",
 ]
@@ -63,10 +64,10 @@ cli = ["typer>=0.24.1"]
 
 [dependency-groups]
 test = [
-  "coverage>=7.13.5",
-  "pytest>=7.0",
-  "pytest-benchmark[histogram]>=5.1",
-  "zstandard>=0.23",
+    "coverage>=7.13.5",
+    "pytest>=7.0",
+    "pytest-benchmark[histogram]>=5.1",
+    "zstandard>=0.23",
 ]
 
 lint = ["ruff>=0.11"]
