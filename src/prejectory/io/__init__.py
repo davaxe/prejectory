@@ -21,7 +21,7 @@ runtime and CLI share one canonical configuration surface.
 - [`prejectory.io.adapters`][] for optional Torch and PyG adapter layers
 """
 
-from prejectory.io.base import DatasetReader, IterableDatasetReader, StorageBackend
+from prejectory.io.base import DatasetReader, StorageBackend
 from prejectory.io.dataset import OpenedDataset, open_dataset
 from prejectory.io.manifest import (
     DatasetManifest,
@@ -37,7 +37,6 @@ __all__ = [
     "DatasetManifest",
     "DatasetReader",
     "ForecastRecord",
-    "IterableDatasetReader",
     "MixSource",
     "MixedDataset",
     "MixedSampler",

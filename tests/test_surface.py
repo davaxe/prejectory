@@ -24,14 +24,7 @@ from prejectory.io import (
 from prejectory.io import adapters as io_adapters
 from prejectory.io import readers as io_readers
 from prejectory.io.base import DatasetWriter
-from prejectory.runtime import (
-    ExecutionPlan,
-    ExecutionRequest,
-    ExecutionResult,
-    execute_plan,
-    execute_request,
-    resolve_request,
-)
+from prejectory.runtime import ExecutionPlan, ExecutionRequest, ExecutionResult
 
 DOCS_ROOT = Path(__file__).resolve().parents[1] / "docs"
 FENCED_BLOCK = re.compile(r"```(?P<info>[^\n`]*)\n(?P<body>.*?)\n```", re.DOTALL)
@@ -63,9 +56,6 @@ def test_core_and_runtime_exports_present() -> None:
     assert ExecutionPlan is not None
     assert ExecutionRequest is not None
     assert ExecutionResult is not None
-    assert execute_plan is not None
-    assert resolve_request is not None
-    assert execute_request is not None
 
 
 def test_io_and_config_exports_present() -> None:
@@ -87,13 +77,8 @@ def test_reader_and_adapter_exports_declared() -> None:
     assert io_readers.DatasetReader is not None
     assert "DatasetReader" in io_readers.__all__
     assert "PackedReader" in io_readers.__all__
-    assert not {"MDSReader", "ZarrReader"} & set(io_readers.__all__)
-    assert "IterableTorchSceneDataset" in io_adapters.__all__
-    assert "IterableTorchForecastDataset" in io_adapters.__all__
     assert "TorchForecastDataset" in io_adapters.__all__
     assert "TorchForecastRecord" in io_adapters.__all__
-    assert "IterableHeteroSceneDataset" in io_adapters.__all__
-    assert "IterableHeteroForecastDataset" in io_adapters.__all__
     assert "HeteroForecastDataset" in io_adapters.__all__
     assert "HeteroSceneDataset" in io_adapters.__all__
 
@@ -106,9 +91,6 @@ def test_runtime_executors_not_root_exports() -> None:
 
 def test_documented_runtime_imports_match_api() -> None:
     assert ExecutionRequest is runtime.ExecutionRequest
-    assert resolve_request is runtime.resolve_request
-    assert execute_request is runtime.execute_request
-    assert execute_plan is runtime.execute_plan
     assert not hasattr(runtime, "ProcessRequest")
     assert not hasattr(runtime, "process_dataset")
     assert not hasattr(runtime, "resolve_job")
@@ -116,11 +98,11 @@ def test_documented_runtime_imports_match_api() -> None:
 
 
 def test_canonical_exports_cover_public_workflows() -> None:
-    assert prejectory.plan is runtime.plan is runtime.resolve_request
+    assert prejectory.plan is runtime.plan
     assert prejectory.run is runtime.run
     assert prejectory.open_dataset is io.open_dataset
     assert datasets.DatasetSplitSupport is not None
-    assert io.IterableDatasetReader is io_readers.IterableDatasetReader
+    assert io.DatasetReader is io_readers.DatasetReader
     assert "to_torch_scene_record" in io_adapters.__all__
     assert runtime.ExecutionStats is not None
     assert runtime.Progress is not None

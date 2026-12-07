@@ -11,13 +11,12 @@ from copy import copy as shallow_copy
 from typing import TYPE_CHECKING, cast, override
 
 from prejectory.core.optional import raise_missing_optional_dependency
-from prejectory.io.adapters.torch import IterableTorchForecastDataset, IterableTorchSceneDataset
-from prejectory.io.base import DatasetReader, IterableDatasetReader
+from prejectory.io.base import DatasetReader
 from prejectory.io.records import SceneRecord
 
 try:
     from torch.nn.functional import pad
-    from torch.utils.data import Dataset, IterableDataset
+    from torch.utils.data import Dataset
     from torch_geometric.data import Batch, HeteroData
     from torch_geometric.data import Dataset as PyGDataset
 
@@ -31,7 +30,7 @@ except ModuleNotFoundError as error:
     raise_missing_optional_dependency(error, feature="The PyG scene dataset adapter", extra="pyg")
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Sequence
 
     import torch
 
@@ -69,39 +68,6 @@ class HeteroSceneDataset[ReaderT: DatasetReader[SceneRecord]](PyGDataset, Datase
         return len(self.dataset)
 
 
-class IterableHeteroSceneDataset[IterableReaderT: IterableDatasetReader[SceneRecord]](
-    IterableDataset[HeteroData]
-):
-    """Iterable PyG dataset view over full-horizon Prejectory scene records."""
-
-    def __init__(
-        self,
-        reader: IterableReaderT,
-        *,
-        copy: bool = True,
-        transform: HeteroDataTransform | None = None,
-    ) -> None:
-        super().__init__()
-        self._transform: HeteroDataTransform | None = transform
-        self.dataset: IterableTorchSceneDataset[IterableReaderT] = IterableTorchSceneDataset(
-            reader,
-            copy=copy,
-        )
-
-    @override
-    def __iter__(self) -> Iterator[HeteroData]:
-        """Iterate over the wrapped dataset, yielding records converted to `HeteroData`."""
-        for record in self.dataset:
-            hetero = _convert_full_to_hetero(record)
-            if self._transform is not None:
-                hetero = self._transform(hetero)
-            yield hetero
-
-    def __len__(self) -> int:
-        """Return the number of records visible through the wrapped dataset."""
-        return len(self.dataset)
-
-
 class HeteroForecastDataset[ReaderT: DatasetReader[SceneRecord]](PyGDataset, Dataset[HeteroData]):
     """PyG dataset view with explicit history and future agent tensors."""
 
@@ -126,40 +92,6 @@ class HeteroForecastDataset[ReaderT: DatasetReader[SceneRecord]](PyGDataset, Dat
 
     @override
     def len(self) -> int:
-        return len(self.dataset)
-
-
-class IterableHeteroForecastDataset[IterableReaderT: IterableDatasetReader[SceneRecord]](
-    IterableDataset[HeteroData]
-):
-    """Iterable PyG forecast view over full-horizon scene records."""
-
-    def __init__(
-        self,
-        reader: IterableReaderT,
-        *,
-        bounds: PredictionBounds | None = None,
-        copy: bool = True,
-        transform: HeteroDataTransform | None = None,
-    ) -> None:
-        super().__init__()
-        self._transform: HeteroDataTransform | None = transform
-        self.dataset: IterableTorchForecastDataset[IterableReaderT] = IterableTorchForecastDataset(
-            reader,
-            bounds=bounds,
-            copy=copy,
-        )
-
-    @override
-    def __iter__(self) -> Iterator[HeteroData]:
-        for record in self.dataset:
-            hetero = _convert_forecast_to_hetero(record)
-            if self._transform is not None:
-                hetero = self._transform(hetero)
-            yield hetero
-
-    def __len__(self) -> int:
-        """Report the number of records exposed by the wrapped reader."""
         return len(self.dataset)
 
 
@@ -228,7 +160,6 @@ def _hetero_with_common_data(
         },
         "map": {
             "x": record.map_node_positions,
-            "node_type": record.map_node_types,
             "num_nodes": record.map_node_positions.size(0),
         },
         ("map", "connects", "map"): {

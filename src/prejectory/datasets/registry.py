@@ -8,7 +8,7 @@ import importlib.util
 import logging
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from pydantic import ValidationError
 
@@ -91,8 +91,6 @@ class FrameBounds:
     """Smallest known source sequence length, in source frames."""
     max_frames: int | None = None
     """Largest known source sequence length, in source frames."""
-    varying: bool = False
-    """Whether source sequence lengths vary within the dataset."""
     confidence: FrameBoundConfidence = "unknown"
     """How reliable the reported bounds are."""
 
@@ -230,134 +228,52 @@ class DatasetDescriptor:
         map_provider: MapProvider | None = None,
     ) -> SceneLoader[Any, Any]:
         """Construct one loader instance for this dataset descriptor."""
-        return self.loader_cls.from_loader_request(
-            data_root=root,
-            request=request,
-            map_provider=map_provider,
-        )
+        return self.loader_cls(data_root=root, request=request, map_provider=map_provider)
 
 
-@dataclass(frozen=True, slots=True)
-class _BuiltinDatasetDescriptor:
-    module: str
-    export_name: str = "DATASET_DESCRIPTOR"
-    export_key: str | None = None
-    optional_dependencies: tuple[str, ...] = ()
-    extra: str | None = None
-
-
-def _builtin(
-    module: str,
-    *,
-    export_name: str = "DATASET_DESCRIPTOR",
-    export_key: str | None = None,
-    optional_dependencies: tuple[str, ...] = (),
-    extra: str | None = None,
-) -> _BuiltinDatasetDescriptor:
-    return _BuiltinDatasetDescriptor(
-        module=module,
-        export_name=export_name,
-        export_key=export_key,
-        optional_dependencies=optional_dependencies,
-        extra=extra,
-    )
-
-
-_BUILTIN_DATASETS: dict[str, _BuiltinDatasetDescriptor] = {
-    "a43": _builtin("prejectory.datasets.a43"),
-    "ad4che": _builtin(
-        "prejectory.datasets.ad4che",
-        optional_dependencies=("cv2",),
-        extra="ad4che",
-    ),
-    "apolloscape": _builtin("prejectory.datasets.apolloscape"),
-    "argoverse1": _builtin("prejectory.datasets.argoverse1"),
-    "argoverse2": _builtin("prejectory.datasets.argoverse2"),
-    "eth": _builtin(
-        "prejectory.datasets.eth_ucy",
-        export_name="DATASET_DESCRIPTORS",
-        export_key="eth",
-    ),
-    "hotel": _builtin(
-        "prejectory.datasets.eth_ucy",
-        export_name="DATASET_DESCRIPTORS",
-        export_key="hotel",
-    ),
-    "univ": _builtin(
-        "prejectory.datasets.eth_ucy",
-        export_name="DATASET_DESCRIPTORS",
-        export_key="univ",
-    ),
-    "zara1": _builtin(
-        "prejectory.datasets.eth_ucy",
-        export_name="DATASET_DESCRIPTORS",
-        export_key="zara1",
-    ),
-    "zara2": _builtin(
-        "prejectory.datasets.eth_ucy",
-        export_name="DATASET_DESCRIPTORS",
-        export_key="zara2",
-    ),
-    "exid": _builtin(
-        "prejectory.datasets.levelx",
-        export_name="DATASET_DESCRIPTORS",
-        export_key="exid",
-    ),
-    "highd": _builtin(
-        "prejectory.datasets.levelx",
-        export_name="DATASET_DESCRIPTORS",
-        export_key="highd",
-    ),
-    "i80": _builtin(
-        "prejectory.datasets.ngsim",
-        export_name="DATASET_DESCRIPTORS",
-        export_key="i80",
-    ),
-    "ind": _builtin(
-        "prejectory.datasets.levelx",
-        export_name="DATASET_DESCRIPTORS",
-        export_key="ind",
-    ),
-    "interaction": _builtin("prejectory.datasets.interaction"),
-    "nuscenes": _builtin("prejectory.datasets.nuscenes"),
-    "opendd": _builtin("prejectory.datasets.opendd"),
-    "round": _builtin(
-        "prejectory.datasets.levelx",
-        export_name="DATASET_DESCRIPTORS",
-        export_key="round",
-    ),
-    "sind": _builtin("prejectory.datasets.sind"),
-    "unid": _builtin(
-        "prejectory.datasets.levelx",
-        export_name="DATASET_DESCRIPTORS",
-        export_key="unid",
-    ),
-    "us101": _builtin(
-        "prejectory.datasets.ngsim",
-        export_name="DATASET_DESCRIPTORS",
-        export_key="us101",
-    ),
-    "vod": _builtin("prejectory.datasets.vod"),
-    "waymo": _builtin(
-        "prejectory.datasets.waymo",
-        optional_dependencies=("google.protobuf",),
-        extra="waymo",
-    ),
+# Dataset ids are persisted in exported records and manifests. Never renumber or
+# reuse an id; append new datasets with the next free id.
+_BUILTIN_DATASETS: dict[str, tuple[int, str]] = {
+    "a43": (0, "prejectory.datasets.a43"),
+    "ad4che": (1, "prejectory.datasets.ad4che"),
+    "apolloscape": (2, "prejectory.datasets.apolloscape"),
+    "argoverse1": (3, "prejectory.datasets.argoverse1"),
+    "argoverse2": (4, "prejectory.datasets.argoverse2"),
+    "eth": (5, "prejectory.datasets.eth_ucy"),
+    "hotel": (6, "prejectory.datasets.eth_ucy"),
+    "univ": (7, "prejectory.datasets.eth_ucy"),
+    "zara1": (8, "prejectory.datasets.eth_ucy"),
+    "zara2": (9, "prejectory.datasets.eth_ucy"),
+    "exid": (10, "prejectory.datasets.levelx"),
+    "highd": (11, "prejectory.datasets.levelx"),
+    "i80": (12, "prejectory.datasets.ngsim"),
+    "ind": (13, "prejectory.datasets.levelx"),
+    "interaction": (14, "prejectory.datasets.interaction"),
+    "nuscenes": (15, "prejectory.datasets.nuscenes"),
+    "opendd": (16, "prejectory.datasets.opendd"),
+    "round": (17, "prejectory.datasets.levelx"),
+    "sind": (18, "prejectory.datasets.sind"),
+    "unid": (19, "prejectory.datasets.levelx"),
+    "us101": (20, "prejectory.datasets.ngsim"),
+    "vod": (21, "prejectory.datasets.vod"),
+    "waymo": (22, "prejectory.datasets.waymo"),
 }
-
-_BUILTIN_DATASET_IDS: dict[str, int] = {
-    name: dataset_id for dataset_id, name in enumerate(_BUILTIN_DATASETS.keys())
+_OPTIONAL_DEPENDENCIES: dict[str, tuple[tuple[str, ...], str]] = {
+    "ad4che": (("cv2",), "ad4che"),
+    "waymo": (("google.protobuf",), "waymo"),
 }
+"""Required importable modules and the install extra, per built-in dataset."""
 
 
 def dataset_id_for_name(name: str) -> int | None:
     """Return the stable built-in dataset id for a dataset name, if known."""
-    return _BUILTIN_DATASET_IDS.get(name)
+    builtin = _BUILTIN_DATASETS.get(name)
+    return None if builtin is None else builtin[0]
 
 
 def dataset_names_by_id() -> tuple[str, ...]:
     """Return built-in dataset names ordered by their stable dataset ids."""
-    return tuple(_BUILTIN_DATASET_IDS.keys())
+    return tuple(sorted(_BUILTIN_DATASETS, key=lambda name: _BUILTIN_DATASETS[name][0]))
 
 
 def register_dataset(descriptor: DatasetDescriptor) -> None:
@@ -400,14 +316,14 @@ def get_dataset(name: str) -> DatasetDescriptor:
     if name not in _BUILTIN_DATASETS:
         raise DatasetNotFoundError(name, list_datasets())
 
-    builtin = _BUILTIN_DATASETS[name]
-    missing = _missing_optional_dependencies(builtin)
+    missing = _missing_optional_dependencies(name)
     if missing:
-        raise _missing_dependency_error(
-            subject=f"Dataset '{name}'",
-            builtin=builtin,
-            missing=missing,
+        extra = _OPTIONAL_DEPENDENCIES[name][1]
+        msg = (
+            f"Dataset '{name}' is unavailable because the following optional dependencies are "
+            f"missing: {', '.join(missing)}. Install prejectory[{extra}] to use it."
         )
+        raise MissingOptionalDependencyError(msg)
 
     logger.debug("Resolved dataset descriptor from built-in registry", extra={"dataset": name})
     return _load_builtin_descriptor(name)
@@ -422,48 +338,30 @@ def list_datasets() -> list[str]:
         The sorted list of available dataset names, including both registered
         and built-in datasets that have their optional dependencies satisfied.
     """
-    builtin_names = {
-        name
-        for name, builtin in _BUILTIN_DATASETS.items()
-        if not _missing_optional_dependencies(builtin)
-    }
+    builtin_names = {name for name in _BUILTIN_DATASETS if not _missing_optional_dependencies(name)}
     return sorted(set(_REGISTRY) | builtin_names)
 
 
 @functools.cache
 def _load_builtin_descriptor(name: str) -> DatasetDescriptor:
-    builtin = _BUILTIN_DATASETS.get(name)
-    if builtin is None:
-        raise DatasetNotFoundError(name, list_datasets())
-
-    module = importlib.import_module(builtin.module)
-    try:
-        exported = getattr(module, builtin.export_name)
-    except AttributeError as exc:
-        msg = (
-            f"Built-in dataset module '{builtin.module}' does not export '{builtin.export_name}' "
-            f"for dataset '{name}'."
-        )
-        raise DatasetRegistryError(msg) from exc
-
-    descriptor = exported if builtin.export_key is None else exported[builtin.export_key]
-    if not isinstance(descriptor, DatasetDescriptor):
-        msg = f"Built-in dataset '{name}' did not resolve to a DatasetDescriptor."
-        raise DatasetRegistryError(msg)
-    if descriptor.name != name:
-        msg = (
-            f"Built-in dataset '{name}' resolved to descriptor '{descriptor.name}'. "
-            "Descriptor names must match builtin registry keys."
-        )
+    module_name = _BUILTIN_DATASETS[name][1]
+    module = importlib.import_module(module_name)
+    descriptors: object = getattr(module, "DATASET_DESCRIPTORS", None)
+    descriptor: object = (
+        cast("dict[str, object]", descriptors).get(name)
+        if isinstance(descriptors, dict)
+        else getattr(module, "DATASET_DESCRIPTOR", None)
+    )
+    if not isinstance(descriptor, DatasetDescriptor) or descriptor.name != name:
+        msg = f"Built-in module '{module_name}' does not export a descriptor named '{name}'."
         raise DatasetRegistryError(msg)
     return descriptor
 
 
-@functools.lru_cache
-def _missing_optional_dependencies(builtin: _BuiltinDatasetDescriptor) -> tuple[str, ...]:
-    return tuple(
-        module_name for module_name in builtin.optional_dependencies if not _has_module(module_name)
-    )
+@functools.cache
+def _missing_optional_dependencies(name: str) -> tuple[str, ...]:
+    modules = _OPTIONAL_DEPENDENCIES.get(name, ((), ""))[0]
+    return tuple(module_name for module_name in modules if not _has_module(module_name))
 
 
 @functools.lru_cache
@@ -472,23 +370,3 @@ def _has_module(module_name: str) -> bool:
         return importlib.util.find_spec(module_name) is not None
     except (ImportError, ModuleNotFoundError, ValueError):
         return False
-
-
-def _missing_dependency_error(
-    *,
-    subject: str,
-    builtin: _BuiltinDatasetDescriptor,
-    missing: tuple[str, ...],
-) -> MissingOptionalDependencyError:
-    install_target = f"prejectory[{builtin.extra}]" if builtin.extra else None
-    install_hint = f"Install {install_target} to use it." if install_target else ""
-    missing_str = ", ".join(missing)
-    msg = (
-        f"{subject} is unavailable because the following optional dependencies are missing: "
-        f"{missing_str}. {install_hint}"
-    )
-    return MissingOptionalDependencyError(
-        msg,
-        dependencies=tuple(missing),
-        install_target=install_target,
-    )

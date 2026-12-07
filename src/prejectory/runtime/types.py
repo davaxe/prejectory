@@ -8,13 +8,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from prejectory.config.models import (
-    DatasetConfigPatch,
-    PredictionTaskConfig,
-    ScreeningConfig,
-    effective_prediction_bounds,
-    effective_scene_window,
-)
+from prejectory.config.models import DatasetConfigPatch, PredictionTaskConfig, ScreeningConfig
 from prejectory.config.parse import ProjectConfig  # ruff: ignore[typing-only-first-party-import] - Pydantic resolves the request model at runtime.
 from prejectory.core.errors import ConfigurationError
 from prejectory.core.scene.model import derived_trajectory_fields
@@ -35,40 +29,8 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, slots=True)
-class CleanupRemovalSummary:
-    """Aggregate cleanup-removal statistics over candidate scenes with cleanup stats.
-
-    Cleanup is recorded before screening rejection is applied, so `scene_count`
-    does not necessarily match the number of written scenes.
-    """
-
-    scene_count: int
-    total_rows_removed: int
-    average_rows_removed_per_scene: float
-    min_rows_removed_per_scene: int
-    max_rows_removed_per_scene: int
-    total_agents_removed: int
-    average_agents_removed_per_scene: float
-    min_agents_removed_per_scene: int
-    max_agents_removed_per_scene: int
-
-
-@dataclass(frozen=True, slots=True)
-class CleanupSummary:
-    """Final cleanup statistics, optionally broken down by cleanup rule."""
-
-    overall: CleanupRemovalSummary
-    by_rule: dict[str, CleanupRemovalSummary]
-
-
-@dataclass(frozen=True, slots=True)
 class ExecutionResult:
-    """Final result of one dataset execution.
-
-    `stats` is the canonical source, scene, split, screening, and cleanup
-    progress-counter payload. `cleanup_summary` contains the heavier final
-    diagnostic cleanup summary.
-    """
+    """Final result of one dataset execution."""
 
     dataset: str
     """Dataset that was executed."""
@@ -78,12 +40,6 @@ class ExecutionResult:
     """Storage backend used for writing output."""
     stats: ExecutionStats
     """Final source, scene, split, screening, and cleanup counters."""
-    scene_limit: int | None
-    """Output scene limit used for this run, if any."""
-    cleanup_summary: CleanupSummary | None
-    """Final cleanup summary over candidate scenes with cleanup statistics."""
-    elapsed_time_seconds: float
-    """Wall-clock execution time in seconds."""
 
     @property
     def written_scenes(self) -> int:
@@ -98,7 +54,7 @@ class ExecutionPlan:
     !!! info "Do not construct this directly"
         This is not meant to be directly constructed. Instead, it should be
         built using the
-        [`resolve_request`][prejectory.runtime.api.resolve_request] function,
+        [`plan`][prejectory.runtime.plan] function,
         which takes [`ExecutionRequest`][prejectory.runtime.ExecutionRequest] and
         produces a fully resolved plan ready for execution.
 
@@ -128,8 +84,6 @@ class ExecutionPlan:
     """Effective `sample_time` interval in seconds after resampling is applied."""
     limit: int | None = None
     """Optional maximum number of scenes to write."""
-    seed: int | None = None
-    """Optional seed used by deterministic runtime choices."""
     overwrite: bool = False
     """Whether execution may replace an existing non-empty output directory."""
 
@@ -141,12 +95,16 @@ class ExecutionPlan:
         """Whether this run includes map data."""
         return self._loader.map is not None
 
+    @property
+    def task_label(self) -> str:
+        """Selected task name, `custom` for an inline task, or `none`."""
+        return self.selected_task or ("custom" if self.config.task else "none")
+
     def summary(self) -> str:
         """Return a concise, framework-neutral description of the resolved run."""
-        task = self.selected_task or ("custom" if self.config.task else "none")
         return (
             f"{self.dataset}: {self.input_dir} -> {self.output_dir}\n"
-            f"{self.storage_backend.value}; task={task}; "
+            f"{self.storage_backend.value}; task={self.task_label}; "
             f"{self.effective_horizon_frames} frames at {self.effective_sample_time:g}s; "
             f"{self.config.runtime.jobs} worker(s)"
         )
@@ -282,9 +240,9 @@ class ExecutionRequest(BaseModel):
 
     The request is intentionally small: it names the dataset, input/output
     paths, optional config file, and runtime overrides. Pass it to
-    [`resolve_request`][prejectory.runtime.api.resolve_request] to obtain an
+    [`plan`][prejectory.runtime.plan] to obtain an
     [`ExecutionPlan`][prejectory.runtime.ExecutionPlan], or to
-    [`execute_request`][prejectory.runtime.api.execute_request] to run directly.
+    [`run`][prejectory.runtime.run] to run directly.
     """
 
     model_config: ClassVar[ConfigDict] = ConfigDict(
@@ -317,14 +275,6 @@ class ExecutionRequest(BaseModel):
     """Whether execution may replace an existing non-empty output directory."""
     input_dir_exists: bool = True
     """Whether request resolution should require `input_dir` to exist."""
-
-
-def resolve_effective_scene_window(
-    config: DatasetConfig,
-) -> tuple[int, tuple[int, int] | None, float]:
-    """Return the effective horizon, prediction bounds, and sample time."""
-    horizon, sample_time = effective_scene_window(config.scenes)
-    return horizon, effective_prediction_bounds(config), sample_time
 
 
 def trajectory_schema_after_transforms(

@@ -10,7 +10,8 @@ from prejectory.datasets import DatasetDescriptor, get_dataset, list_datasets
 from prejectory.datasets.registry import dataset_id_for_name, dataset_names_by_id
 from prejectory.io import StorageBackend
 from prejectory.processing.screening.agent import AgentRequireFrames
-from prejectory.runtime import ExecutionRequest, resolve_request
+from prejectory.runtime import ExecutionRequest
+from prejectory.runtime import plan as plan_request
 from prejectory.runtime.types import build_loader_plan
 from tests.support import demo_descriptor
 from tests.support_integration import assert_plan_scene_outputs
@@ -110,7 +111,7 @@ def test_dataset_raw_data_processing(
         limit=case.max_scenes * case.scene_step + case.scene_start,
         include_map=jobs == 1,
     )
-    plan = resolve_request(request)
+    plan = plan_request(request)
     result = assert_plan_scene_outputs(
         plan,
         artifact_dir=artifact_dir / case.dataset if jobs == 1 else None,
@@ -142,6 +143,6 @@ def test_datasets_mocked_registry_smoke(
         include_map=False,
         limit=2,
     )
-    plan = resolve_request(request)
+    plan = plan_request(request)
     result = assert_plan_scene_outputs(plan, dataset_name="demo")
     assert result.checked_scenes > 0

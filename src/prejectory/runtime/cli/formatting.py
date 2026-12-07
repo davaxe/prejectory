@@ -42,7 +42,6 @@ if TYPE_CHECKING:
         DatasetTemporalSupport,
         DatasetWindowingSupport,
     )
-    from prejectory.processing.models import ReadSelection, SplitAssignmentPlan
     from prejectory.runtime.types import ExecutionPlan
 
 PLAN_NOTICE = (
@@ -56,38 +55,38 @@ _SPLIT_ORDER = {DatasetSplit.TRAIN: 0, DatasetSplit.VAL: 1, DatasetSplit.TEST: 2
 
 def build_processing_summary_table(plan: ExecutionPlan) -> Table:
     """Build a rich table summarizing one resolved processing plan."""
-    return _detail_table(title=f"Processing plan: {plan.dataset}", rows=summarize_plan(plan))
-
-
-def summarize_plan(plan: ExecutionPlan) -> tuple[Row, ...]:
-    """Return label/value rows for a resolved plan summary."""
-    output_config = plan.output_config
-    return (
+    bounds = plan.effective_prediction_bounds
+    rows: tuple[Row, ...] = (
         ("Dataset", plan.dataset),
-        ("Task", plan.selected_task or ("custom" if plan.config.task else "none")),
+        ("Task", plan.task_label),
         (
             "Prediction bounds",
-            "none"
-            if plan.effective_prediction_bounds is None
-            else (
-                f"[{plan.effective_prediction_bounds.prediction_origin}, "
-                f"{plan.effective_prediction_bounds.prediction_end})"
-            ),
+            "none" if bounds is None else f"[{bounds.prediction_origin}, {bounds.prediction_end})",
         ),
         ("Input", str(plan.input_dir)),
         ("Output", str(plan.output_dir)),
         ("Backend", plan.storage_backend.value),
         ("Workers", str(plan.config.runtime.jobs)),
         ("Limit", "none" if plan.limit is None else str(plan.limit)),
-        ("Schema", get_trajectory_schema(output_config.trajectory_schema).name),
+        ("Schema", plan.trajectory_schema.name),
         ("Map", _format_flag(enabled=plan.include_map)),
-        ("Read", _inline_config_rows(_read_request_rows(plan._loader.read))),
+        (
+            "Read",
+            _inline_config_rows(
+                _read_rows(plan._loader.read.config, native_splits=plan._loader.read.native_splits)
+            ),
+        ),
         (
             "Assign",
-            _inline_config_rows(_assignment_request_rows(plan._assignment, plan._loader.read)),
+            _inline_config_rows(
+                _assignment_rows(
+                    plan._assignment.config, native_splits=plan._loader.read.native_splits
+                )
+            ),
         ),
         ("Options", _format_options(plan._loader.loader_options)),
     )
+    return _detail_table(title=f"Processing plan: {plan.dataset}", rows=rows)
 
 
 def build_available_datasets_table(
@@ -125,28 +124,12 @@ def build_available_datasets_table(
     return table
 
 
-def build_dataset_inspect_tables(descriptor: DatasetDescriptor) -> tuple[Table, ...]:
-    """Build one or more inspection tables for a dataset descriptor."""
-    return (
-        _section_table(
-            title=f"Dataset inspect: {descriptor.name}",
-            sections=_dataset_inspect_sections(descriptor),
-        ),
+def build_dataset_inspect_table(descriptor: DatasetDescriptor) -> Table:
+    """Build the inspection table for a dataset descriptor."""
+    return _section_table(
+        title=f"Dataset inspect: {descriptor.name}",
+        sections=_dataset_inspect_sections(descriptor),
     )
-
-
-def build_split_support_tables(descriptor: DatasetDescriptor) -> tuple[Table, ...]:
-    """Build rich tables describing read and assignment support for one dataset."""
-    rows: tuple[Row, ...] = (
-        ("Dataset", descriptor.name),
-        (
-            "Native splits",
-            _format_splits(descriptor.supported_native_splits, empty="[dim]none[/dim]"),
-        ),
-        ("Read modes", "all, native" if descriptor.supported_native_splits else "all"),
-        ("Assignment modes", _format_assignment_modes(descriptor)),
-    )
-    return (_detail_table(title=f"Split support: {descriptor.name}", rows=rows),)
 
 
 def _dataset_inspect_sections(descriptor: DatasetDescriptor) -> tuple[Section, ...]:
@@ -197,8 +180,8 @@ def _dataset_inspect_sections(descriptor: DatasetDescriptor) -> tuple[Section, .
                 ("Recenter positions", _format_flag(enabled=output_config.recenter_positions)),
             ),
         ),
-        ("Read", _read_config_rows(default_config.read)),
-        ("Assignment", _assign_config_rows(default_config.assign)),
+        ("Read", _read_rows(default_config.read)),
+        ("Assignment", _assignment_rows(default_config.assign)),
         ("Map", _map_config_rows(map_config)),
     ]
     if descriptor.loader_options_model.model_fields:
@@ -330,13 +313,9 @@ def _format_frame_bounds(support: DatasetTemporalSupport) -> str:
     if bounds.min_frames is None and bounds.max_frames is None:
         return f"unknown ({bounds.confidence})"
 
-    pieces: list[str] = []
-    if bounds.min_frames is not None or bounds.max_frames is not None:
-        lo = "?" if bounds.min_frames is None else str(bounds.min_frames)
-        hi = "?" if bounds.max_frames is None else str(bounds.max_frames)
-        pieces.append(f"{lo}-{hi} frames")
-    pieces.append(bounds.confidence)
-    return ", ".join(pieces)
+    lo = "?" if bounds.min_frames is None else str(bounds.min_frames)
+    hi = "?" if bounds.max_frames is None else str(bounds.max_frames)
+    return f"{lo}-{hi} frames, {bounds.confidence}"
 
 
 def _format_horizon_fit(horizon_frames: int, support: DatasetTemporalSupport) -> str:
@@ -447,14 +426,6 @@ def _loader_option_rows(descriptor: DatasetDescriptor) -> tuple[Row, ...]:
     )
 
 
-def _read_request_rows(read: ReadSelection) -> tuple[Row, ...]:
-    return _read_rows(read.config, native_splits=read.native_splits)
-
-
-def _read_config_rows(read_config: ReadConfig) -> tuple[Row, ...]:
-    return _read_rows(read_config)
-
-
 def _read_rows(
     read_config: ReadConfig,
     *,
@@ -468,20 +439,6 @@ def _read_rows(
         case ReadAll():
             rows.append(("Selection", "all available inputs"))
     return tuple(rows)
-
-
-def _assignment_request_rows(
-    assignment: SplitAssignmentPlan,
-    read: ReadSelection | None = None,
-) -> tuple[Row, ...]:
-    return _assignment_rows(
-        assignment.config,
-        native_splits=None if read is None else read.native_splits,
-    )
-
-
-def _assign_config_rows(assign_config: AssignConfig) -> tuple[Row, ...]:
-    return _assignment_rows(assign_config)
 
 
 def _assignment_rows(

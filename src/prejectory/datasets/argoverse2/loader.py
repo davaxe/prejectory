@@ -25,7 +25,18 @@ if TYPE_CHECKING:
     from prejectory.core.scene import TrajectorySchema
 
 
-_NATIVE_SPLITS = (DatasetSplit.TRAIN, DatasetSplit.VAL, DatasetSplit.TEST)
+_OBJECT_TYPE_TO_CATEGORY: dict[str, AgentCategory] = {
+    "static": AgentCategory.STATIC_OBJECT,
+    "riderless_bicycle": AgentCategory.STATIC_OBJECT,
+    "construction": AgentCategory.STATIC_OBJECT,
+    "vehicle": AgentCategory.CAR,
+    "motorcyclist": AgentCategory.MOTORCYCLE,
+    "cyclist": AgentCategory.BICYCLE,
+    "bus": AgentCategory.BUS,
+    "pedestrian": AgentCategory.PEDESTRIAN,
+    "background": AgentCategory.UNIMPORTANT,
+    "unknown": AgentCategory.UNKNOWN,
+}
 
 
 class Argoverse2LoaderOptions(LoaderOptionsModel):
@@ -37,28 +48,21 @@ class Argoverse2LoaderOptions(LoaderOptionsModel):
 class Argoverse2Loader(SceneLoader[list[Path], Argoverse2LoaderOptions]):
     """Loader for Argoverse 2 trajectory data stored in Parquet files."""
 
-    def _sources_from_dir(self, data_dir: Path) -> Iterable[DatasetSource[list[Path]]]:
-        if not data_dir.is_dir():
-            return
-        parquet_files = sorted(data_dir.glob("*/*.parquet"))
-        batch_size = self.loader_options.file_batch_size
-        for batch_index, batch in enumerate(batched(parquet_files, batch_size)):
-            yield DatasetSource(
-                identifier=batch_index * batch_size,
-                payload=list(batch),
-            )
-
     @override
     def iter_sources_for(self, split: DatasetSplit) -> Iterable[DatasetSource[list[Path]]]:
-        yield from self._sources_from_dir(self.root / split.value)
+        batch_size = self.loader_options.file_batch_size
+        for batch_index, batch in enumerate(batched(self._split_files(split), batch_size)):
+            yield DatasetSource(identifier=batch_index * batch_size, payload=list(batch))
 
     @override
     def load_source(self, source: DatasetSource[list[Path]]) -> Iterable[LoadedSourceFrame]:
-        file_to_map: dict[str, str] = {}
+        # Compare paths as `Path`s: polars reports file paths with forward slashes,
+        # which differ from `str(Path)` on Windows.
+        file_to_map: dict[Path, str] = {}
         for pq in source.payload:
             json_candidates = list(pq.parent.glob("*.json"))
             if json_candidates:
-                file_to_map[str(pq)] = str(json_candidates[0])
+                file_to_map[Path(pq)] = str(json_candidates[0])
 
         batch_lf = pl.scan_parquet(
             source.payload,
@@ -68,7 +72,10 @@ class Argoverse2Loader(SceneLoader[list[Path], Argoverse2LoaderOptions]):
             cast_options=pl.ScanCastOptions(integer_cast="allow-float"),
         ).select(
             pl.col("file_id"),
-            self._map_object_type_expr("object_type").alias("agent_category"),
+            pl
+            .col("object_type")
+            .replace_strict(_OBJECT_TYPE_TO_CATEGORY, return_dtype=pl.Int32)
+            .alias("agent_category"),
             pl.col("track_id").str.replace("AV", "0").cast(pl.Int32).alias("id"),
             pl.col("timestep").alias("frame").cast(pl.Int64),
             pl.col("position_x").alias("x"),
@@ -78,48 +85,25 @@ class Argoverse2Loader(SceneLoader[list[Path], Argoverse2LoaderOptions]):
             pl.col("heading").alias("yaw"),
         )
 
-        for (file_id,), group in batch_lf.collect().group_by(["file_id"]):
+        for (file_id,), group in batch_lf.collect().group_by(["file_id"], maintain_order=True):
             yield LoadedSourceFrame(
                 frame=group.lazy().drop("file_id"),
-                map_reference=MapReference(map_key=file_to_map.get(str(file_id))),
+                map_reference=MapReference(map_key=file_to_map.get(Path(str(file_id)))),
                 ego_agent_id=0,
             )
 
     @override
     def count_sources_for(self, split: DatasetSplit) -> int | None:
-        if split is DatasetSplit.TRAIN:
-            return self._count_sources(self.root / "train")
-        if split is DatasetSplit.VAL:
-            return self._count_sources(self.root / "val")
-        return self._count_sources(self.root / "test")
+        return len(range(0, len(self._split_files(split)), self.loader_options.file_batch_size))
 
     @classmethod
     @override
     def native_trajectory_schema(cls) -> TrajectorySchema:
         return POSITIONS_VELOCITY_YAW
 
-    @staticmethod
-    def _map_object_type_expr(col: str) -> pl.Expr:
-        mapping = {
-            "static": AgentCategory.STATIC_OBJECT,
-            "riderless_bicycle": AgentCategory.STATIC_OBJECT,
-            "construction": AgentCategory.STATIC_OBJECT,
-            "vehicle": AgentCategory.CAR,
-            "motorcyclist": AgentCategory.MOTORCYCLE,
-            "cyclist": AgentCategory.BICYCLE,
-            "bus": AgentCategory.BUS,
-            "pedestrian": AgentCategory.PEDESTRIAN,
-            "background": AgentCategory.UNIMPORTANT,
-            "unknown": AgentCategory.UNKNOWN,
-        }
-        return pl.col(col).replace_strict(mapping, return_dtype=pl.Int32)
-
-    def _count_sources(self, data_dir: Path) -> int:
-        if not data_dir.is_dir():
-            return 0
-        num_files = sum(1 for _ in data_dir.glob("*/*.parquet"))
-        batches, extra = divmod(num_files, self.loader_options.file_batch_size)
-        return batches + int(extra > 0)
+    def _split_files(self, split: DatasetSplit) -> list[Path]:
+        data_dir = self.root / split.value
+        return sorted(data_dir.glob("*/*.parquet")) if data_dir.is_dir() else []
 
 
 _SCHEMA: pl.Schema = pl.Schema({

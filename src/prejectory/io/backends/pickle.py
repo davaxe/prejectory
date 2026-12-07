@@ -11,20 +11,17 @@ from __future__ import annotations
 import pickle  # ruff: ignore[suspicious-pickle-import]
 from typing import TYPE_CHECKING, override
 
-import numpy as np
-
-from prejectory.core.scene import get_trajectory_schema
 from prejectory.io.base import DatasetWriter, split_directory_name
-from prejectory.io.encoding import encode_scene_record
+from prejectory.io.encoding import scene_encoder
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
     from pathlib import Path
 
     from prejectory.config.models import OutputConfig
     from prejectory.core.categories import DatasetSplit
-    from prejectory.core.scene import Scene, TrajectorySchema
-    from prejectory.io.records import PredictionBounds
+    from prejectory.core.scene import Scene
+    from prejectory.io.records import PredictionBounds, SceneRecord
 
 
 class PickleWriter(DatasetWriter):
@@ -38,9 +35,7 @@ class PickleWriter(DatasetWriter):
         prediction_bounds: PredictionBounds | None = None,
         splits: Iterable[DatasetSplit] | None = None,
     ) -> None:
-        self._config: OutputConfig = config
-        self._trajectory_schema: TrajectorySchema = get_trajectory_schema(config.trajectory_schema)
-        self._prediction_bounds: PredictionBounds | None = prediction_bounds
+        self._encode: Callable[[Scene], SceneRecord] = scene_encoder(config, prediction_bounds)
 
         self._dir_map: dict[DatasetSplit | None, Path] = {
             split: output_dir / split_directory_name(split) for split in splits or [None]
@@ -53,12 +48,6 @@ class PickleWriter(DatasetWriter):
         """Encode and persist one scene record."""
         output_dir = self._dir_map[scene.split_assignment]
         file_path = output_dir / f"{scene.scene_number:06d}.pkl"
-        record = encode_scene_record(
-            scene,
-            dtype=np.float32 if self._config.precision == "float32" else np.float64,
-            recenter_position=self._config.recenter_positions,
-            trajectory_schema=self._trajectory_schema,
-            prediction_bounds=self._prediction_bounds,
-        )
+        record = self._encode(scene)
         with file_path.open("wb", buffering=1024 * 1024) as file:
             pickle.dump(record, file, protocol=pickle.HIGHEST_PROTOCOL)

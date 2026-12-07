@@ -52,7 +52,7 @@ DATASET_DESCRIPTOR = DatasetDescriptor(
     supported_native_splits=(DatasetSplit.TRAIN, DatasetSplit.VAL, DatasetSplit.TEST),
     map_provider_factory=_open_interaction_resources,
     feature_support=DatasetFeatureSupport(map=True),
-    split_support=DatasetSplitSupport(scene=True),
+    split_support=DatasetSplitSupport(),
     temporal_support=temporal_support(
         source_unit="case",
         min_frames=10,

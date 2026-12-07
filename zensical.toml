@@ -87,9 +87,6 @@ nav = [
             { Readers = "reference/api/io/readers.md" },
             { "Framework adapters" = "reference/api/io/adapters.md" },
         ] },
-        { Visualization = [
-            "reference/api/visualization/index.md",
-        ] },
     ] },
     { Citation = "citation.md" },
 ]

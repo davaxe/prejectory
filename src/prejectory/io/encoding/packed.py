@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 
 FORMAT_ID: Final = "prejectory.scene.packed"
-FORMAT_VERSION: Final = 1
+FORMAT_VERSION: Final = 2
 FORMAT_FILE: Final = "format.json"
 ALIGNMENT: Final = 64
 
@@ -70,7 +70,6 @@ ARRAY_ORDER: Final = (
     "agent_types",
     "screened_agent_mask",
     "map_node_positions",
-    "map_node_types",
     "map_edge_indices",
     "map_edge_types",
 )
@@ -97,7 +96,6 @@ def array_shapes(
         (INT32, (agents,)),
         (BOOL, (agents,)),
         (float_dtype, (nodes, 2)),
-        (INT32, (nodes,)),
         (INT32, (2, edges)),
         (INT32, (edges,)),
     )
@@ -119,7 +117,6 @@ def scene_nbytes(index: np.ndarray) -> np.ndarray:
         + pad(agents * 4)
         + pad(agents)
         + pad(nodes * 2 * float_bytes)
-        + pad(nodes * 4)
         + pad(edges * 2 * 4)
         + pad(edges * 4)
     )

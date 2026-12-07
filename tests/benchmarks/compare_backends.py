@@ -40,7 +40,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from prejectory.io.base import DatasetWriter, WriterProvider
+from prejectory.io.base import DatasetWriter
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
@@ -83,7 +83,6 @@ def touch(record: SceneRecord) -> int:
         record.agent_types,
         record.screened_agent_mask,
         record.map_node_positions,
-        record.map_node_types,
         record.map_edge_indices,
         record.map_edge_types,
     ):
@@ -265,21 +264,12 @@ class _CaptureWriter(DatasetWriter):
         self.scenes.append(scene)
 
 
-class _CaptureProvider(WriterProvider):
-    def __init__(self) -> None:
-        self.scenes: list[Scene] = []
-
-    @override
-    def open_worker(self, worker_id: int) -> DatasetWriter:
-        return _CaptureWriter(self.scenes)
-
-
 def resolve(dataset: str, backend: str, output_dir: Path, limit: int) -> ExecutionPlan:
     from prejectory.config import DatasetConfigPatch, OutputPatch, PackedOutputPatch, RuntimePatch
-    from prejectory.runtime.api import resolve_request
+    from prejectory.runtime.api import plan
     from prejectory.runtime.types import ExecutionRequest
 
-    return resolve_request(
+    return plan(
         ExecutionRequest(
             dataset=dataset,
             input_dir=Path(os.environ["TRAJ_DATA"]) / dataset,
@@ -302,43 +292,30 @@ def capture_scenes(dataset: str, work: Path, limit: int) -> Generator[list[Scene
     from prejectory.runtime.executor import open_executor
 
     plan = resolve(dataset, "null", work / "null" / dataset, limit)
-    provider = _CaptureProvider()
+    scenes: list[Scene] = []
     with open_executor(plan) as executor:
-        _ = executor.execute(provider)
-        yield provider.scenes
+        _ = executor.execute(lambda _worker_id: _CaptureWriter(scenes))
+        yield scenes
 
 
 def encode_all(plan: ExecutionPlan, scenes: Sequence[Scene]) -> float:
-    from prejectory.core.scene import get_trajectory_schema
-    from prejectory.io.backends.provider import _prediction_bounds
-    from prejectory.io.encoding import encode_scene_record
+    from prejectory.io.encoding import scene_encoder
 
-    config = plan.output_config
-    schema = get_trajectory_schema(config.trajectory_schema)
-    bounds = _prediction_bounds(plan)
-    dtype = np.float32 if config.precision == "float32" else np.float64
+    encode = scene_encoder(plan.output_config, plan.effective_prediction_bounds)
     start = time.perf_counter()
     for scene in scenes:
-        _ = encode_scene_record(
-            scene,
-            dtype=dtype,
-            recenter_position=config.recenter_positions,
-            trajectory_schema=schema,
-            prediction_bounds=bounds,
-        )
+        _ = encode(scene)
     return time.perf_counter() - start
 
 
 def write_scenes(plan: ExecutionPlan, scenes: Sequence[Scene]) -> float:
-    from prejectory.io.backends.provider import build_writer_provider
+    from prejectory.io.backends.provider import build_writer_factory
 
-    provider = build_writer_provider(plan)
     start = time.perf_counter()
-    writer = provider.open_worker(0)
+    writer = build_writer_factory(plan)(0)
     for scene in scenes:
         writer.write(scene)
     writer.finish_local()
-    provider.finish_final()
     os.sync()
     return time.perf_counter() - start
 

@@ -43,7 +43,7 @@ DATASET_DESCRIPTOR = DatasetDescriptor(
     supported_native_splits=(DatasetSplit.TRAIN, DatasetSplit.VAL, DatasetSplit.TEST),
     map_provider_factory=_open_vod_resources,
     feature_support=DatasetFeatureSupport(map=True),
-    split_support=DatasetSplitSupport(scene=True, source=False, time_block=True),
+    split_support=DatasetSplitSupport(source=False, time_block=True),
     temporal_support=temporal_support(
         source_unit="recording",
         min_frames=36,

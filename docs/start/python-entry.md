@@ -25,8 +25,7 @@ dataset = open_dataset(result.output_dir)
 print(dataset.manifest.feature_columns)
 ```
 
-Use `run(request)` when you do not need to inspect a plan first. The explicit runtime functions
-`resolve_request`, `execute_request`, and `execute_plan` remain available. Plans expose `config`,
+Use `run(request)` when you do not need to inspect a plan first. Plans expose `config`,
 absolute `input_dir`/`output_dir`, `trajectory_schema`, `include_map`, and effective timing.
 Compiled loader, descriptor, and assignment state is internal. To change a plan, change its request
 and resolve again.
@@ -102,5 +101,5 @@ errors propagate after workers stop and prevent output publication. Snapshots de
 a returned `ExecutionResult` confirms publication. `result.stats` contains the full counters;
 `result.written_scenes` is a convenience property.
 
-Library exception types are available from `prejectory.errors`. Normal filesystem errors retain
+Library exception types are available from `prejectory.core.errors`. Normal filesystem errors retain
 standard Python exception types.

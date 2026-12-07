@@ -4,17 +4,18 @@ from __future__ import annotations
 
 import json
 from math import prod
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast, override
 
 import numpy as np
 
 from prejectory.core.errors import ManifestCompatibilityError
-from prejectory.io.base import DatasetReader, split_directory_name
+from prejectory.io.base import DatasetReader, split_path
 from prejectory.io.encoding import packed as layout
 from prejectory.io.records import SceneRecord
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     import numpy.typing as npt
 
     from prejectory.core.categories import DatasetSplit
@@ -37,13 +38,7 @@ class PackedReader(DatasetReader[SceneRecord]):
     """
 
     def __init__(self, path: str | Path, split: DatasetSplit | str | None = None) -> None:
-        self._path: Path = Path(path) / split_directory_name(split)
-        if not self._path.exists():
-            msg = f"Dataset split directory does not exist: {self._path}"
-            raise FileNotFoundError(msg)
-        if not self._path.is_dir():
-            msg = f"Dataset split path is not a directory: {self._path}"
-            raise NotADirectoryError(msg)
+        self._path: Path = split_path(path, split)
 
         parts = sorted(self._path.glob(layout.PART_GLOB))
         compression: layout.Compression = _validate_format(self._path) if parts else "none"
@@ -107,7 +102,6 @@ class PackedReader(DatasetReader[SceneRecord]):
             agent_types,
             screened_mask,
             node_positions,
-            node_types,
             edge_indices,
             edge_types,
         ) = arrays
@@ -123,7 +117,6 @@ class PackedReader(DatasetReader[SceneRecord]):
             valid_mask=valid_mask,
             map_node_positions=node_positions,
             map_edge_indices=edge_indices,
-            map_node_types=node_types,
             map_edge_types=edge_types,
             scene_number=row[layout.SCENE_NUMBER],
             position_offset=self._offsets[at].copy(),

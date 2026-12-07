@@ -1,15 +1,12 @@
-# Proposed next-generation config layout
+# Example project config.
 #
 # This file doubles as a parser-validated example config for docs and tests.
 # Keep it aligned with the current public configuration model.
 #
-# Breaking changes reflected here:
-# - Partial config sections are now patch sections.
-# - Clearing uses `{ op = "clear" }`, or "clear" shorthand.
-# - Screening merge/remove is now section-local.
-# - Screening rule maps use `values = { ... }` or `[...values.<name>]`.
-# - Loader options, if used, should be expressed as a DictPatch.
-# - Weighted assignment strategies require explicit `ratio`.
+# - Every section is a patch over the dataset defaults; omitted keys are inherited.
+# - Use "clear" to remove an inherited optional block (and `task = "none"` for tasks).
+# - Screening rule maps merge by rule name; `mode` and `remove` are section-local.
+# - Weighted assignment strategies require an explicit `ratio`.
 
 
 # --------------------------------------------------------------------------------------

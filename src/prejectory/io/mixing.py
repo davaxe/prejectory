@@ -25,16 +25,14 @@ for epoch in range(epochs):
 from __future__ import annotations
 
 import math
-from bisect import bisect_right
 from dataclasses import dataclass
 from fractions import Fraction
-from itertools import accumulate
 from operator import index
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-from prejectory.io.base import DatasetReader
+from prejectory.io.base import ConcatReader, DatasetReader
 from prejectory.io.dataset import open_dataset
 from prejectory.io.records import SceneRecord
 
@@ -64,7 +62,7 @@ class MixSource:
             raise ValueError(msg)
 
 
-class MixedDataset(DatasetReader[SceneRecord]):
+class MixedDataset(ConcatReader[SceneRecord]):
     """Map-style dataset that indexes records by concatenating its sources in order."""
 
     def __init__(
@@ -77,31 +75,8 @@ class MixedDataset(DatasetReader[SceneRecord]):
         self.sources: tuple[MixSource, ...] = tuple(
             source if isinstance(source, MixSource) else MixSource(source) for source in sources
         )
-        self.readers: tuple[DatasetReader[SceneRecord], ...] = tuple(
-            _open_source(source) for source in self.sources
-        )
+        super().__init__(tuple(_open_source(source) for source in self.sources))
         self.sizes: tuple[int, ...] = tuple(len(reader) for reader in self.readers)
-        self._ends: tuple[int, ...] = tuple(accumulate(self.sizes))
-        self.starts: tuple[int, ...] = (0, *self._ends[:-1])
-        """Global index of each source's first record."""
-
-    @override
-    def __len__(self) -> int:
-        return self._ends[-1]
-
-    @override
-    def __getitem__(self, at: int) -> SceneRecord:
-        source, local = self.locate(at)
-        return self.readers[source][local]
-
-    def locate(self, at: int) -> tuple[int, int]:
-        """Return the source number and the index within it for global index `at`."""
-        if at < 0:
-            at += len(self)
-        if not 0 <= at < len(self):
-            raise IndexError(at)
-        source = bisect_right(self._ends, at)
-        return source, at - self.starts[source]
 
     def sampler(
         self,

@@ -1,6 +1,6 @@
 # Installation
 
-The base `prejectory` package is intentionally small. Install it first, then add optional extras for the CLI, compressed storage on older Python versions, Torch/PyG adapters, or dataset-specific loaders when needed. The `viz` extra is currently reserved for future visualization support.
+The base `prejectory` package is intentionally small. Install it first, then add optional extras for the CLI, compressed storage on older Python versions, Torch/PyG adapters, or dataset-specific loaders when needed.
 
 ## Requirements
 
@@ -26,7 +26,7 @@ The base package includes:
   and [`PickleReader`](../reference/api/io/readers.md#prejectory.io.readers.PickleReader)
 - [`MixedDataset`](../reference/api/io/index.md#prejectory.io.MixedDataset) for combining datasets
 
-It does **not** include the CLI, Torch adapters, PyTorch Geometric adapters, any visualization implementation, or dataset-specific optional dependencies.
+It does **not** include the CLI, Torch adapters, PyTorch Geometric adapters, or dataset-specific optional dependencies.
 
 ## Install optional features
 
@@ -52,7 +52,6 @@ pip install "prejectory[cli,zstd,torch,pyg]"
 | `zstd` | Compressed packed output on Python before 3.14; newer versions include zstd |
 | `torch` | Torch dataset adapters such as [`TorchSceneDataset`](../reference/api/io/adapters.md#prejectory.io.adapters.TorchSceneDataset) |
 | `pyg` | PyTorch Geometric adapters such as [`HeteroSceneDataset`](../reference/api/io/adapters.md#prejectory.io.adapters.HeteroSceneDataset) |
-| `viz` | Reserved placeholder extra for future visualization support. It currently adds no dependencies. |
 | `waymo` | Optional dependencies for the Waymo dataset |
 | `ad4che` | Optional dependencies for the AD4CHE dataset |
 

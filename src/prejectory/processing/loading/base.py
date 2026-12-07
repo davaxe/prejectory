@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import TYPE_CHECKING, Self, cast
+from typing import TYPE_CHECKING, cast
 
 from prejectory.processing.loading.models import LoaderOptionsModel
 
@@ -69,43 +69,6 @@ class SceneLoader[SourceT, LoaderOptionsT: LoaderOptionsModel](ABC):
         ):
             msg = f"{cls.__name__} must implement either iter_sources_for() or iter_sources()"
             raise TypeError(msg)
-
-    @classmethod
-    def from_loader_request(
-        cls,
-        data_root: Path | str,
-        request: LoaderPlan,
-        map_provider: MapProvider | None = None,
-    ) -> Self:
-        """Construct a concrete loader instance from the unified request interface.
-
-        Parameters
-        ----------
-        data_root : Path or str
-            Root directory or base path for the dataset.
-        request : LoaderPlan
-            Full loader request containing all generic and dataset-specific
-            options.
-        map_provider : MapProvider or None, optional
-            Optional map provider prepared for the run and injected into the
-            loader instance.
-
-        Returns
-        -------
-        Self
-            A concrete instance of the loader class.
-
-        Notes
-        -----
-        This method exists to provide a consistent construction interface across
-        all loaders, which is especially useful when loaders are selected
-        dynamically at runtime.
-
-        Subclasses may override this method if they need custom construction
-        behavior, precomputation, validation, or dependency injection beyond the
-        default initializer.
-        """
-        return cls(data_root=data_root, request=request, map_provider=map_provider)
 
     @classmethod
     @abstractmethod

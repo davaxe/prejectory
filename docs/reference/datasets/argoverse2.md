@@ -78,7 +78,7 @@ Expected raw data layout for this loader.
 Use the CLI for current native split and assignment support.
 
 ```bash
-prejectory split-support argoverse2
+prejectory inspect argoverse2
 ```
 
 ## References

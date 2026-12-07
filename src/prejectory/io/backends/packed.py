@@ -22,18 +22,17 @@ from typing import TYPE_CHECKING, BinaryIO, override
 import numpy as np
 
 from prejectory.core.errors import ConfigurationError
-from prejectory.core.scene import get_trajectory_schema
 from prejectory.io.base import DatasetWriter, split_directory_name
-from prejectory.io.encoding import encode_scene_record
 from prejectory.io.encoding import packed as layout
+from prejectory.io.encoding import scene_encoder
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
     from pathlib import Path
 
     from prejectory.config.models import OutputConfig
     from prejectory.core.categories import DatasetSplit
-    from prejectory.core.scene import Scene, TrajectorySchema
+    from prejectory.core.scene import Scene
     from prejectory.io.records import PredictionBounds, SceneRecord
 
 _WRITE_BUFFER_BYTES = 8 * 1024 * 1024
@@ -54,12 +53,7 @@ class PackedDatasetWriter(DatasetWriter):
     ) -> None:
         self._output_dir: Path = output_dir
         self._name: str = f"part-{identifier:05d}"
-        self._config: OutputConfig = config
-        self._dtype: type[np.float32 | np.float64] = (
-            np.float32 if config.precision == "float32" else np.float64
-        )
-        self._trajectory_schema: TrajectorySchema = get_trajectory_schema(config.trajectory_schema)
-        self._prediction_bounds: PredictionBounds | None = prediction_bounds
+        self._encode: Callable[[Scene], SceneRecord] = scene_encoder(config, prediction_bounds)
         self._compression_level: int | None = config.packed.compression_level
         if self._compression_level is not None:
             _ = layout.zstd_codec()  # Fail before processing if zstd is unavailable.
@@ -80,13 +74,7 @@ class PackedDatasetWriter(DatasetWriter):
             )
             raise ConfigurationError(msg)
 
-        record = encode_scene_record(
-            scene,
-            dtype=self._dtype,
-            recenter_position=self._config.recenter_positions,
-            trajectory_schema=self._trajectory_schema,
-            prediction_bounds=self._prediction_bounds,
-        )
+        record = self._encode(scene)
         part = self._parts.get(split)
         if part is None:
             part = _PackedPart.create(
@@ -144,7 +132,6 @@ class _PackedPart:
             record.agent_types,
             record.screened_agent_mask,
             record.map_node_positions,
-            record.map_node_types,
             record.map_edge_indices,
             record.map_edge_types,
         )

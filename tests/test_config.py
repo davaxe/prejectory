@@ -19,7 +19,6 @@ from prejectory.config.models import (
 from prejectory.core import AgentCategory
 from prejectory.core.categories import DatasetSplit, EdgeType
 from prejectory.core.errors import ConfigurationError
-from prejectory.processing.columns import TrajectoryColumns
 from prejectory.processing.screening import ScreeningRuleSet, agent, cleanup, scene
 from prejectory.processing.screening.screen import screen_data
 from prejectory.runtime.cli.inputs import config_overrides
@@ -761,7 +760,7 @@ def test_compiled_rules_work_with_screen_data() -> None:
         "agent_category": [AgentCategory.CAR] * 7,
     })
 
-    screened = screen_data(frame, compiled, columns=TrajectoryColumns())
+    screened = screen_data(frame, compiled)
 
     assert screened.passes_scene
     assert len(screened.frame) == len(frame)

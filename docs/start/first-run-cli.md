@@ -1,8 +1,8 @@
 # First run (CLI)
 
-The current CLI exposes five commands: `available`, `inspect`, `show-config`, `split-support`, and
-`process`. A good first run is: inspect the dataset, preview the resolved config, then run
-`process --plan` before writing anything.
+The CLI exposes three commands: `available`, `inspect`, and `process`. A good first run is:
+inspect the dataset, then run `process --plan` to preview the resolved run and config before
+writing anything.
 
 ## Inspect the registry
 
@@ -10,13 +10,11 @@ The current CLI exposes five commands: `available`, `inspect`, `show-config`, `s
 prejectory available
 prejectory available --no-details
 prejectory inspect a43
-prejectory split-support a43
 ```
 
 `available` lists the datasets that are usable in the current environment. `inspect` shows a
 dataset's defaults, native schema, source-sequence bounds before windowing, read and assignment
 support, feature support, and loader options.
-`split-support` shows which read and assignment strategies are available for that dataset.
 Use `available --no-details` for a compact registry listing.
 
 !!! note "`available` and `inspect` reflect the current environment"
@@ -26,19 +24,6 @@ Use `available --no-details` for a compact registry listing.
     extras installed.
     
     It does **not** validate that the dataset's expected input files are actually present. If the dataset is listed but you get an error when you try to process, check that the input path is correct and contains the expected files.
-
-## Preview the resolved config
-
-```bash
-prejectory show-config a43 --config config.toml
-```
-
-`show-config` resolves the same dataset defaults, profile fragments, dataset entry, and CLI
-overrides that `process` uses, but it stops before execution. Use it when you want to confirm the
-effective `scenes`, `screening`, `read`, `assign`, `map`, `output`, and `loader_options` settings.
-
-`show-config` and `process` both default to the `pickle` backend. Pass
-`--storage-backend` when you want to preview a different backend.
 
 ## Plan a processing run
 
@@ -62,10 +47,13 @@ effective `scenes`, `screening`, `read`, `assign`, `map`, `output`, and `loader_
 
 `--plan` resolves the full run and prints a summary without executing it. The summary includes the
 dataset, paths, backend, worker count, schema, map usage, read strategy, assignment strategy, and
-any loader options that affect the run.
+any loader options that affect the run, followed by the fully resolved config: the same dataset
+defaults, profile fragments, dataset entry, and CLI overrides that execution uses. Use it to
+confirm the effective `scenes`, `screening`, `read`, `assign`, `map`, `output`, and
+`loader_options` settings.
 
 Add `--config config.toml` when you have a project config file. Add read or assignment overrides
-only after checking `prejectory split-support <dataset>`; for example, `a43` does not support
+only after checking the split support reported by `prejectory inspect <dataset>`; for example, `a43` does not support
 `preserve-native` because it has no native partitions.
 
 The `process` command currently defaults to the `pickle` backend. Choose a different backend

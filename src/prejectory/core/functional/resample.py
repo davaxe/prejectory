@@ -8,10 +8,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import StrEnum
 from fractions import Fraction
-from typing import TYPE_CHECKING, Final, Literal, TypedDict, Unpack, cast
+from typing import TYPE_CHECKING, Final, Literal, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -51,17 +51,6 @@ def _acceleration_column_name(coordinate: str) -> str:
     return f"a{coordinate}" if len(coordinate) == 1 else f"acceleration_{coordinate}"
 
 
-class _ResampleUpdates(TypedDict, total=False):
-    up: int
-    down: int
-    method: ResampleMethod
-    coordinates: tuple[str, ...]
-    emit_velocity: bool
-    emit_acceleration: bool
-    max_gap: int
-    sample_time: float
-
-
 @dataclass(frozen=True, slots=True)
 class ResampleSpec:
     """Validated specification for temporal resampling."""
@@ -94,39 +83,6 @@ class ResampleSpec:
         if self.method is ResampleMethod.LINEAR and (self.emit_acceleration or self.emit_velocity):
             msg = "Linear resampling does not support emitting derivatives."
             raise LoaderConfigError(msg)
-
-    @classmethod
-    def cubic(cls, up: int = 1, down: int = 1) -> ResampleSpec:
-        """Return a spec for cubic spline resampling."""
-        return cls(up=up, down=down, method=ResampleMethod.CUBIC)
-
-    @classmethod
-    def pchip(cls, up: int = 1, down: int = 1) -> ResampleSpec:
-        """Return a spec for PCHIP resampling."""
-        return cls(up=up, down=down, method=ResampleMethod.PCHIP)
-
-    @classmethod
-    def linear(cls, up: int = 1, down: int = 1) -> ResampleSpec:
-        """Return a spec for linear resampling."""
-        return cls(up=up, down=down, method=ResampleMethod.LINEAR)
-
-    def _with_update(self, **kwargs: Unpack[_ResampleUpdates]) -> ResampleSpec:
-        return replace(self, **kwargs)
-
-    def with_sample_time(self, sample_time: float) -> ResampleSpec:
-        """Return a copy with a different sampling interval."""
-        return self._with_update(sample_time=sample_time)
-
-    def with_emit(
-        self,
-        *,
-        acceleration: bool | None = None,
-        velocity: bool | None = None,
-    ) -> ResampleSpec:
-        """Return a copy with different derivative emission settings."""
-        emit_velocity = self.emit_velocity if velocity is None else velocity
-        emit_acceleration = self.emit_acceleration if acceleration is None else acceleration
-        return self._with_update(emit_velocity=emit_velocity, emit_acceleration=emit_acceleration)
 
     @property
     def no_resampling(self) -> bool:

@@ -538,15 +538,9 @@ class ScenesPatch(ConfigPatch[ScenesConfig]):
                 self.sample_time,
                 target.sample_time if target is not None else None,
             ),
-            window=_apply_optional_block(
-                self.window,
-                target.window if target is not None else None,
-            ),
-            resample=_apply_optional_block(
-                self.resample,
-                target.resample if target is not None else None,
-            ),
-            lane_change=_apply_optional_block(
+            window=apply_optional(self.window, target.window if target is not None else None),
+            resample=apply_optional(self.resample, target.resample if target is not None else None),
+            lane_change=apply_optional(
                 self.lane_change,
                 target.lane_change if target is not None else None,
             ),
@@ -559,18 +553,6 @@ def _resolve_required[T](name: str, value: T | None, fallback: T | None) -> T:
         msg = f"Missing required field: {name}"
         raise ValueError(msg)
     return result
-
-
-def _apply_optional_block[ConfigT: ConfigBase](
-    patch: Clearable[ConfigPatch[ConfigT]],
-    target: ConfigT | None,
-) -> ConfigT | None:
-    """Apply a patch to an optional nested config block."""
-    if patch is None:
-        return target
-    if isinstance(patch, Clear):
-        return None
-    return patch.merge_into(target)
 
 
 def effective_scene_window(config: ScenesConfig) -> tuple[int, float]:
@@ -694,7 +676,12 @@ class DatasetConfigPatch(DatasetConfigPatchBase, ConfigPatch[DatasetConfig]):
 
     full_config_type: type[DatasetConfig] = DatasetConfig
     task: Clearable[PredictionTaskConfig] = None
-    """Complete replacement prediction task, or `clear` to remove it."""
+    """Complete replacement prediction task, or `none` to remove it."""
+
+    @field_validator("task", mode="before")
+    @classmethod
+    def _normalize_no_task(cls, value: object) -> object:
+        return "clear" if value == "none" else value
 
     @override
     def merge_into(self, target: DatasetConfig | None) -> DatasetConfig:
@@ -707,7 +694,7 @@ class DatasetConfigPatch(DatasetConfigPatchBase, ConfigPatch[DatasetConfig]):
             task=_replace_prediction_task(self.task, target.task),
             runtime=self.runtime.merge_into(target.runtime) if self.runtime else target.runtime,
             screening=apply_optional(self.screening, target.screening),
-            loader_options=_apply_loader_options_patch(self.loader_options, target.loader_options),
+            loader_options=apply_optional(self.loader_options, target.loader_options),
             output=self.output.merge_into(target.output) if self.output else target.output,
             map=self.map.merge_into(target.map) if self.map else target.map,
             read=self.read if self.read is not None else target.read,
@@ -741,14 +728,3 @@ def effective_prediction_bounds(config: DatasetConfig) -> tuple[int, int] | None
         msg = "Temporal resampling collapses the configured prediction interval."
         raise ConfigurationError(msg)
     return origin, end
-
-
-def _apply_loader_options_patch(
-    patch: Clearable[DictPatch],
-    target: dict[str, Any] | None,
-) -> dict[str, Any] | None:
-    if patch is None:
-        return target
-    if isinstance(patch, Clear):
-        return None
-    return patch.merge_into(target or {})

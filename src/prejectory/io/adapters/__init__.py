@@ -1,3 +1,4 @@
+# ruff: file-ignore[non-empty-init-module]
 """Optional framework adapters built on top of persisted dataset readers.
 
 ## Import guide
@@ -22,22 +23,17 @@ surfaces.
 
 from __future__ import annotations
 
+import importlib
 from typing import TYPE_CHECKING
-
-from prejectory.core.optional import lazy_dir, resolve_lazy_export
 
 if TYPE_CHECKING:
     from prejectory.io.adapters.pyg import (
         HeteroForecastDataset,
         HeteroSceneDataset,
-        IterableHeteroForecastDataset,
-        IterableHeteroSceneDataset,
         collate_forecast_hetero_with_time_padding,
         collate_hetero_with_time_padding,
     )
     from prejectory.io.adapters.torch import (
-        IterableTorchForecastDataset,
-        IterableTorchSceneDataset,
         TorchForecastDataset,
         TorchForecastRecord,
         TorchSceneDataset,
@@ -45,13 +41,22 @@ if TYPE_CHECKING:
         to_torch_scene_record,
     )
 
+_TORCH = "prejectory.io.adapters.torch"
+_PYG = "prejectory.io.adapters.pyg"
+_EXPORTS: dict[str, str] = {
+    "HeteroForecastDataset": _PYG,
+    "HeteroSceneDataset": _PYG,
+    "TorchForecastDataset": _TORCH,
+    "TorchForecastRecord": _TORCH,
+    "TorchSceneDataset": _TORCH,
+    "TorchSceneRecord": _TORCH,
+    "collate_forecast_hetero_with_time_padding": _PYG,
+    "collate_hetero_with_time_padding": _PYG,
+    "to_torch_scene_record": _TORCH,
+}
 __all__ = [
     "HeteroForecastDataset",
     "HeteroSceneDataset",
-    "IterableHeteroForecastDataset",
-    "IterableHeteroSceneDataset",
-    "IterableTorchForecastDataset",
-    "IterableTorchSceneDataset",
     "TorchForecastDataset",
     "TorchForecastRecord",
     "TorchSceneDataset",
@@ -61,22 +66,17 @@ __all__ = [
     "to_torch_scene_record",
 ]
 
-__lazy_exports__: dict[str, tuple[str, str]] = {
-    name: (
-        "prejectory.io.adapters.torch"
-        if "Torch" in name or name == "to_torch_scene_record"
-        else "prejectory.io.adapters.pyg",
-        name,
-    )
-    for name in __all__
-}
-
 
 def __getattr__(name: str) -> object:
-    """Resolve optional adapter exports lazily."""
-    return resolve_lazy_export(globals(), __lazy_exports__, module_name=__name__, name=name)
+    """Import Torch/PyG adapters only when they are first requested."""
+    if name not in _EXPORTS:
+        msg = f"module {__name__!r} has no attribute {name!r}"
+        raise AttributeError(msg)
+    value = getattr(importlib.import_module(_EXPORTS[name]), name)
+    globals()[name] = value
+    return value
 
 
 def __dir__() -> list[str]:
     """Expose lazy adapter exports during interactive discovery."""
-    return lazy_dir(globals(), exported_names=list(__lazy_exports__))
+    return sorted(set(globals()) | set(_EXPORTS))

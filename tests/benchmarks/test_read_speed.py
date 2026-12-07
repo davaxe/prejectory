@@ -3,12 +3,14 @@ from __future__ import annotations
 import importlib
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
 import numpy as np
 import pytest
 
 from prejectory.io import MixedDataset, MixedSampler
+from prejectory.io.base import DatasetReader
+from prejectory.io.records import SceneRecord
 from tests.benchmarks.conftest import BATCH_SIZE, SCENES, SEED, SyntheticCorpus
 
 if TYPE_CHECKING:
@@ -16,8 +18,6 @@ if TYPE_CHECKING:
 
     from pytest_benchmark.fixture import BenchmarkFixture
 
-    from prejectory.io.base import DatasetReader
-    from prejectory.io.records import SceneRecord
 
 BACKENDS = ["packed", "packed-zstd", "pickle"]
 
@@ -57,18 +57,27 @@ def _consume(
     return ReadResult(tuple(scenes), agents)
 
 
-def _wrap(
-    reader: DatasetReader[SceneRecord], adapter: str, view: str, *, iterable: bool = True
-) -> Any:  # ruff: ignore[any-type]
+def _wrap(reader: DatasetReader[SceneRecord], adapter: str, view: str) -> Any:  # ruff: ignore[any-type]
     if adapter == "native":
         return reader
     pytest.importorskip("torch")
     if adapter == "pyg":
         pytest.importorskip("torch_geometric")
     module = importlib.import_module(f"prejectory.io.adapters.{adapter}")
-    name = ("Iterable" if iterable else "") + ("Torch" if adapter == "torch" else "Hetero")
+    name = "Torch" if adapter == "torch" else "Hetero"
     name += "SceneDataset" if view == "full" else "ForecastDataset"
     return getattr(module, name)(reader)
+
+
+class _InOrder:
+    """Re-iterable sequential pass over an indexable dataset."""
+
+    def __init__(self, dataset: Any) -> None:  # ruff: ignore[any-type]
+        self.dataset: Any = dataset
+
+    def __iter__(self) -> Generator[Any]:
+        for at in range(len(self.dataset)):
+            yield self.dataset[at]
 
 
 def _identity_collate(records: list[Any]) -> list[Any]:
@@ -85,7 +94,7 @@ def _loader(
     sampler: MixedSampler | None = None,
 ) -> Generator[Any]:
     # Map adapters let DataLoader partition indices between workers.
-    dataset = _wrap(reader, adapter, view, iterable=False)
+    dataset = _wrap(reader, adapter, view)
     import torch  # ruff: ignore[import-outside-top-level]
 
     collate = _identity_collate
@@ -222,16 +231,20 @@ def test_dataloader_read_speed(
         _measure(benchmark, loader, synthetic_corpus, adapter, view, batched=True)
 
 
-class _SampledOrder:
-    """Re-iterable records of a mixed dataset in its sampler's order."""
+class _SampledOrder(DatasetReader[SceneRecord]):
+    """Records of a mixed dataset, indexed in its sampler's order."""
 
     def __init__(self, dataset: MixedDataset, sampler: MixedSampler) -> None:
         self.dataset: MixedDataset = dataset
-        self.sampler: MixedSampler = sampler
+        self.order: list[int] = list(sampler)
 
-    def __iter__(self) -> Generator[SceneRecord]:
-        for at in self.sampler:
-            yield self.dataset[at]
+    @override
+    def __len__(self) -> int:
+        return len(self.order)
+
+    @override
+    def __getitem__(self, at: int) -> SceneRecord:
+        return self.dataset[self.order[at]]
 
 
 def _mixed(
@@ -258,7 +271,7 @@ def test_mixed_read_speed(
     view: str,
 ) -> None:
     dataset, sampler = _mixed(synthetic_corpus, backend, sources)
-    records = _wrap(cast("Any", _SampledOrder(dataset, sampler)), adapter, view)
+    records = _InOrder(_wrap(_SampledOrder(dataset, sampler), adapter, view))
     _measure(benchmark, records, synthetic_corpus, adapter, view)
 
 

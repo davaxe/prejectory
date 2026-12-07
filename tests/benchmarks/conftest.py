@@ -52,7 +52,6 @@ def _make_record(scene_number: int, rng: np.random.Generator) -> SceneRecord:
         features=features,
         valid_mask=mask,
         map_node_positions=rng.normal(0, 50, (nodes, 2)).astype(np.float32),
-        map_node_types=rng.integers(1, 5, nodes, dtype=np.int32),
         map_edge_indices=edges,
         map_edge_types=rng.integers(1, 4, 2 * max(0, nodes - 1), dtype=np.int32),
         position_offset=rng.normal(0, 1000, 2),

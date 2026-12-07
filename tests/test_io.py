@@ -345,7 +345,7 @@ def test_manifest_write_and_read_roundtrip(tmp_path: Path) -> None:
 
 
 def test_manifest_rejects_legacy_pre_rename_format() -> None:
-    with pytest.raises(ManifestCompatibilityError, match=r"version '1'.*Supported version: 3"):
+    with pytest.raises(ManifestCompatibilityError, match=r"version '1'.*Supported version: 4"):
         _ = DatasetManifest.from_json_dict({"format_version": 1})
 
 
@@ -442,7 +442,6 @@ def test_torch_dataset_roundtrip(tmp_path: Path, scene: Scene) -> None:
     _assert_tensor_array_equal(record.valid_mask, expected.valid_mask)
     _assert_tensor_allclose(record.map_node_positions, expected.map_node_positions)
     _assert_tensor_array_equal(record.map_edge_indices, expected.map_edge_indices)
-    _assert_tensor_array_equal(record.map_node_types, expected.map_node_types)
     _assert_tensor_array_equal(record.map_edge_types, expected.map_edge_types)
 
 
@@ -510,7 +509,6 @@ def test_pyg_dataset_roundtrip(tmp_path: Path, scene: Scene) -> None:
     _assert_tensor_array_equal(record["agent"].agent_type, expected.agent_types)
     _assert_tensor_array_equal(record["agent"].screened_agent_mask, expected.screened_agent_mask)
     _assert_tensor_allclose(record["map"].x, expected.map_node_positions)
-    _assert_tensor_array_equal(record["map"].node_type, expected.map_node_types)
     _assert_tensor_array_equal(
         record["map", "connects", "map"].edge_index,
         expected.map_edge_indices,

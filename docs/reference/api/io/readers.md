@@ -9,5 +9,3 @@
 ## ::: prejectory.io.readers.PackedReader
 
 ## ::: prejectory.io.readers.PickleReader
-
-## ::: prejectory.io.IterableDatasetReader

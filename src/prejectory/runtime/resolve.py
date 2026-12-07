@@ -18,16 +18,14 @@ from prejectory.config.models import (
     ShuffledTimeBlockAssign,
     SourceAssign,
     TimeBlockAssign,
+    effective_prediction_bounds,
+    effective_scene_window,
 )
-from prejectory.config.parse import ProjectConfig, parse_config
+from prejectory.config.parse import ProjectConfig, lookup_named_task, parse_config
 from prejectory.io.base import StorageBackend
 from prejectory.io.records import PredictionBounds
 from prejectory.processing.models import SplitAssignmentPlan
-from prejectory.runtime.types import (
-    ExecutionPlan,
-    build_loader_plan,
-    resolve_effective_scene_window,
-)
+from prejectory.runtime.types import ExecutionPlan, build_loader_plan
 
 if TYPE_CHECKING:
     from prejectory.config.models import OutputConfig
@@ -62,10 +60,9 @@ def build_execution_plan(
         resolved_config=resolved_config,
         include_map=include_map,
     )
-    assignment_request = SplitAssignmentPlan.from_config(resolved_config.assign, seed=request.seed)
-    effective_horizon_frames, effective_prediction_bounds, effective_sample_time = (
-        resolve_effective_scene_window(resolved_config)
-    )
+    assignment_request = SplitAssignmentPlan(resolved_config.assign, seed=request.seed)
+    effective_horizon_frames, effective_sample_time = effective_scene_window(resolved_config.scenes)
+    effective_bounds = effective_prediction_bounds(resolved_config)
     logger.debug(
         "Built execution plan",
         extra={
@@ -86,11 +83,10 @@ def build_execution_plan(
         _assignment=assignment_request,
         effective_horizon_frames=effective_horizon_frames,
         effective_prediction_bounds=None
-        if effective_prediction_bounds is None
-        else PredictionBounds(*effective_prediction_bounds),
+        if effective_bounds is None
+        else PredictionBounds(*effective_bounds),
         effective_sample_time=effective_sample_time,
         limit=request.limit,
-        seed=request.seed,
         overwrite=request.overwrite,
         config=resolved_config,
     )
@@ -238,16 +234,7 @@ def _resolve_dataset_config(
         task = request.task
         if isinstance(task, str):
             selected_task = task
-            if task not in descriptor.tasks:
-                available = ", ".join(sorted(descriptor.tasks)) or "none"
-                msg = (
-                    f"Unknown task '{task}' for dataset {descriptor.name}. "
-                    f"Available tasks: {available}."
-                )
-                raise prejectory_exceptions.ConfigurationError(
-                    msg,
-                )
-            task = descriptor.tasks[task]
+            task = lookup_named_task(descriptor.name, task, descriptor.tasks)
         else:
             selected_task = None
         patch = patch.model_copy(update={"task": Clear() if task is None else task})

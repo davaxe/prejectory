@@ -128,11 +128,11 @@ def deep_merge(
     return base
 
 
-def apply_optional[TargetT: ConfigBase](
-    patch: ConfigPatch[TargetT] | Clear | None,
-    target: TargetT | None,
-) -> TargetT | None:
-    """Apply a patch to an optional config block."""
+def apply_optional(
+    patch: ConfigPatch[Any] | MappingPatch[Any] | Clear | None,
+    target: Any,  # ruff: ignore[any-type]
+) -> Any:  # ruff: ignore[any-type]
+    """Apply a patch to an optional config block or mapping; `Clear` removes it."""
     if patch is None:
         return target
     if isinstance(patch, Clear):
@@ -140,7 +140,7 @@ def apply_optional[TargetT: ConfigBase](
     return patch.merge_into(target)
 
 
-_MAPPING_PATCH_RESERVED_KEYS = frozenset({"mode", "remove", "values"})
+_MAPPING_PATCH_RESERVED_KEYS = frozenset({"mode", "remove"})
 
 
 class MappingPatch[ValueT](ConfigBase):
@@ -167,14 +167,6 @@ class MappingPatch[ValueT](ConfigBase):
             normalized["remove"] = data["remove"]
 
         values: dict[str, Any] = {}
-
-        explicit_values = data.get("values")
-        if explicit_values is not None:
-            if not isinstance(explicit_values, Mapping):
-                msg = "`values` must be a mapping when provided."
-                raise TypeError(msg)
-            values.update(explicit_values)
-
         for key, value in data.items():
             if key in _MAPPING_PATCH_RESERVED_KEYS:
                 continue

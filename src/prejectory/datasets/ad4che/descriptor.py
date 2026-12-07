@@ -46,7 +46,7 @@ DATASET_DESCRIPTOR = DatasetDescriptor(
     tasks={"benchmark": benchmark_task(_DEFAULT_CONFIG.scenes, prediction_origin=61)},
     default_task="benchmark",
     native_schema=AD4CHELoader.native_trajectory_schema(),
-    split_support=DatasetSplitSupport(scene=True, source=True, time_block=True),
+    split_support=DatasetSplitSupport(source=True, time_block=True),
     feature_support=DatasetFeatureSupport(map=True, lane_change_sampling=True),
     temporal_support=temporal_support(
         source_unit="recording",

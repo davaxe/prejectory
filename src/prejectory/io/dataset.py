@@ -2,22 +2,16 @@
 
 from __future__ import annotations
 
-from bisect import bisect_right
-from itertools import accumulate
 from pathlib import Path
-from typing import TYPE_CHECKING, override
 
 from prejectory.core.categories import DatasetSplit
 from prejectory.core.errors import ConfigurationError, UnsupportedStorageBackendError
-from prejectory.io.base import DatasetReader, IterableDatasetReader
+from prejectory.io.base import ConcatReader, DatasetReader, split_path
 from prejectory.io.manifest import DatasetManifest, read_manifest
 from prejectory.io.records import SceneRecord
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
 
-
-class OpenedDataset(DatasetReader[SceneRecord], IterableDatasetReader[SceneRecord]):
+class OpenedDataset(ConcatReader[SceneRecord]):
     """Indexed and iterable records with their manifest and selected partitions.
 
     Construct with :func:`open_dataset`. Iteration visits partitions in order;
@@ -30,29 +24,9 @@ class OpenedDataset(DatasetReader[SceneRecord], IterableDatasetReader[SceneRecor
         splits: tuple[str, ...],
         readers: tuple[DatasetReader[SceneRecord], ...],
     ) -> None:
+        super().__init__(readers)
         self.manifest: DatasetManifest = manifest
         self.splits: tuple[str, ...] = splits
-        self._readers: tuple[DatasetReader[SceneRecord], ...] = readers
-        self._ends: tuple[int, ...] = tuple(accumulate(len(reader) for reader in readers))
-
-    @override
-    def __len__(self) -> int:
-        return self._ends[-1] if self._ends else 0
-
-    @override
-    def __iter__(self) -> Iterator[SceneRecord]:
-        for reader in self._readers:
-            yield from reader
-
-    @override
-    def __getitem__(self, at: int) -> SceneRecord:
-        if at < 0:
-            at += len(self)
-        if not 0 <= at < len(self):
-            raise IndexError(at)
-        partition = bisect_right(self._ends, at)
-        start = 0 if partition == 0 else self._ends[partition - 1]
-        return self._readers[partition][at - start]
 
 
 def open_dataset(
@@ -73,17 +47,6 @@ def open_dataset(
     supported = ("packed", "pickle")
     if manifest.storage_backend not in supported:
         raise UnsupportedStorageBackendError(manifest.storage_backend, supported)
-    if (manifest.payload_format, manifest.payload_version) != (
-        "prejectory.scene",
-        1,
-    ):
-        msg = (
-            f"Payload {manifest.payload_format!r} v{manifest.payload_version} "
-            "is unsupported; expected 'prejectory.scene' v1."
-        )
-        raise ConfigurationError(
-            msg,
-        )
     splits = _select_splits(root, manifest, split)
 
     readers: list[DatasetReader[SceneRecord]] = []
@@ -126,14 +89,7 @@ def _select_splits(
                 f"Unknown output split {name!r}. "
                 f"Available splits: {', '.join(manifest.splits) or 'none'}."
             )
-            raise ConfigurationError(
-                msg,
-            )
-        directory = root / name
-        if not directory.exists():
-            msg = f"Dataset split directory does not exist: {directory}"
-            raise FileNotFoundError(msg)
-        if not directory.is_dir():
-            raise NotADirectoryError(directory)
+            raise ConfigurationError(msg)
+        _ = split_path(root, name)
 
     return splits

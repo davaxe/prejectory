@@ -31,7 +31,7 @@ from prejectory.config import (
 )
 from prejectory.core.errors import ConfigurationError, MissingPredictionBoundsError
 from prejectory.io import PredictionBounds, SceneRecord, read_manifest, write_manifest
-from prejectory.io.base import DatasetWriter, WorkerWriterProvider
+from prejectory.io.base import DatasetWriter, WriterFactory
 from prejectory.io.readers import PickleReader
 from tests.support import demo_descriptor
 
@@ -178,22 +178,6 @@ def test_reader_errors_distinguish_missing_and_empty(run_request: ExecutionReque
         _ = open_dataset(result.output_dir)
 
 
-@pytest.mark.parametrize(
-    ("payload_format", "payload_version"), [("example.number", 1), ("prejectory.scene", 2)]
-)
-def test_open_dataset_rejects_unsupported_payload(
-    run_request: ExecutionRequest, payload_format: str, payload_version: int
-) -> None:
-    result = run(run_request)
-    manifest = read_manifest(result.output_dir)
-    write_manifest(
-        result.output_dir,
-        replace(manifest, payload_format=payload_format, payload_version=payload_version),
-    )
-    with pytest.raises(ConfigurationError, match="is unsupported"):
-        _ = open_dataset(result.output_dir)
-
-
 class _FailingWriter(DatasetWriter):
     @override
     def write(self, scene: Scene) -> None:
@@ -207,9 +191,9 @@ def _create_failing_writer(worker_id: int) -> _FailingWriter:
     return _FailingWriter()
 
 
-def _failing_writer_provider(plan: ExecutionPlan) -> WorkerWriterProvider:
+def _failing_writer_factory(plan: ExecutionPlan) -> WriterFactory:
     _ = plan
-    return WorkerWriterProvider(create_worker=_create_failing_writer)
+    return _create_failing_writer
 
 
 @pytest.mark.parametrize("jobs", [1, 2])
@@ -225,8 +209,8 @@ def test_failed_replacement_preserves_previous_output(
         }
     )
     monkeypatch.setattr(
-        "prejectory.runtime.api.build_writer_provider",
-        _failing_writer_provider,
+        "prejectory.runtime.api.build_writer_factory",
+        _failing_writer_factory,
     )
     with pytest.raises(RuntimeError, match="write failed"):
         _ = run(failed)
@@ -287,8 +271,8 @@ def test_forecast_views_share_storage_and_use_explicit_bounds(
     forecast = record.forecast(PredictionBounds(1, 3))
     assert np.shares_memory(forecast.history_features, record.features)
     assert np.shares_memory(forecast.future_mask, record.valid_mask)
-    assert forecast.observation_length == 1
-    assert forecast.future_length == 2
+    assert forecast.history_features.shape[1] == 1
+    assert forecast.future_features.shape[1] == 2
 
 
 def test_readme_python_quickstart_runs(

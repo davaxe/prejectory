@@ -8,6 +8,7 @@ import polars as pl
 from pydantic import Field, model_validator
 
 from prejectory.core.categories import AgentCategoryInput, coerce_agent_categories
+from prejectory.processing.columns import CATEGORY
 from prejectory.processing.screening.agent import AgentCheckRule  # ruff: ignore[typing-only-first-party-import]
 from prejectory.processing.screening.base import AgentSet, CleanupRuleBase, RuleId
 
@@ -55,7 +56,7 @@ class ExcludeCategories(CleanupRuleBase):
     @override
     def predicate_expr(self, ctx: ScreeningContext) -> pl.Expr:
         """Return the row-retention expression that excludes selected categories."""
-        return ~pl.col(ctx.columns.category).is_in(self.categories)
+        return ~pl.col(CATEGORY).is_in(self.categories)
 
 
 class IncludeCategories(CleanupRuleBase):
@@ -77,7 +78,7 @@ class IncludeCategories(CleanupRuleBase):
     @override
     def predicate_expr(self, ctx: ScreeningContext) -> pl.Expr:
         """Return the row-retention expression that keeps selected categories."""
-        return pl.col(ctx.columns.category).is_in(self.categories)
+        return pl.col(CATEGORY).is_in(self.categories)
 
 
 type CleanupRule = Annotated[

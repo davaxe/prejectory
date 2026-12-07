@@ -34,8 +34,6 @@ def sliding_window[DataFrameT: (pl.DataFrame, pl.LazyFrame)](
     *,
     policy: WindowPolicy = "strict",
     group_by: str | Sequence[str] | None = None,
-    is_sorted: bool = False,
-    offset_sliding_col: bool = False,
 ) -> DataFrameT:
     """Generate sliding windows from a DataFrame.
 
@@ -53,10 +51,6 @@ def sliding_window[DataFrameT: (pl.DataFrame, pl.LazyFrame)](
     group_by : str, optional
         Column name(s) to group by before applying the sliding window.
         This allows for generating windows within each group separately.
-    is_sorted : bool, optional
-        Whether the input DataFrame is already sorted by `sliding_col`.
-        If False, the DataFrame will be sorted before generating windows.
-        Defaults to False.
 
     Returns
     -------
@@ -66,8 +60,7 @@ def sliding_window[DataFrameT: (pl.DataFrame, pl.LazyFrame)](
     """
     group_keys = list(normalize_group_by(group_by))
 
-    if not is_sorted:
-        data = data.sort([*group_keys, sliding_col] if group_keys else sliding_col)
+    data = data.sort([*group_keys, sliding_col] if group_keys else sliding_col)
 
     windows = _create_windows(
         data,
@@ -77,7 +70,7 @@ def sliding_window[DataFrameT: (pl.DataFrame, pl.LazyFrame)](
         policy=policy,
         group_by=group_keys,
     )
-    return _explode_windows(windows, sliding_col, group_keys, offset_sliding_col=offset_sliding_col)
+    return _explode_windows(windows, sliding_col, group_keys)
 
 
 def _create_windows[DataFrameT: (pl.DataFrame, pl.LazyFrame)](
@@ -168,34 +161,14 @@ def _explode_windows[DataFrameT: (pl.DataFrame, pl.LazyFrame)](
     windows: DataFrameT,
     sliding_col: str,
     group_keys: list[str],
-    *,
-    offset_sliding_col: bool,
-    extra_exclude_cols: Sequence[str] = (),
 ) -> DataFrameT:
     """Finalize expanded rows into scene-window rows."""
-    exclude_cols = [
+    result = windows.sort("window_index", _WINDOW_ROW_ORDER_COLUMN).drop(
         _WINDOW_START_COLUMN,
         _WINDOW_FIRST_COLUMN,
         _WINDOW_GROUP_MAX_COLUMN,
         _WINDOW_ROW_ORDER_COLUMN,
-        *extra_exclude_cols,
-    ]
-    schema_names = (
-        windows.collect_schema().names()
-        if isinstance(windows, pl.LazyFrame)
-        else windows.schema.names()
-    )
-    available_exclude_cols = [col for col in exclude_cols if col in schema_names]
-    frame_expr = (
-        pl.col(sliding_col) - pl.col(_WINDOW_FIRST_COLUMN)
-        if offset_sliding_col
-        else pl.col(sliding_col)
-    )
-    result = (
-        windows
-        .with_columns(frame_expr.alias(sliding_col))
-        .sort("window_index", _WINDOW_ROW_ORDER_COLUMN)
-        .drop(available_exclude_cols)
+        strict=False,
     )
     result_names = (
         result.collect_schema().names()

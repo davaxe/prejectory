@@ -71,12 +71,12 @@ Expected raw data layout for this loader.
 
 | Dataset type | Prejectory type |
 | ------------ | -------------- |
-| `SegmentDividerType.NIL` | `VIRTUAL` |
-| `SegmentDividerType.SINGLE_SOLID_WHITE` | `LINE_THIN` |
-| `SegmentDividerType.SINGLE_SOLID_YELLOW` | `LINE_THIN` |
-| `SegmentDividerType.SINGLE_ZIGZAG_WHITE` | `REGULATORY` |
-| `SegmentDividerType.DOUBLE_SOLID_WHITE` | `LINE_THIN_DOUBLE` |
-| `SegmentDividerType.DOUBLE_DASHED_WHITE` | `LINE_THIN_DOUBLE_DASHED` |
+| `NIL` | `VIRTUAL` |
+| `SINGLE_SOLID_WHITE` | `LINE_THIN` |
+| `SINGLE_SOLID_YELLOW` | `LINE_THIN` |
+| `SINGLE_ZIGZAG_WHITE` | `REGULATORY` |
+| `DOUBLE_SOLID_WHITE` | `LINE_THIN_DOUBLE` |
+| `DOUBLE_DASHED_WHITE` | `LINE_THIN_DOUBLE_DASHED` |
 | Lane polygon outline | `LINE_THIN` |
 
 ## Split support
@@ -84,7 +84,7 @@ Expected raw data layout for this loader.
 Use the CLI for current native split and assignment support.
 
 ```bash
-prejectory split-support vod
+prejectory inspect vod
 ```
 
 ## References

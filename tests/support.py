@@ -34,7 +34,7 @@ from prejectory.processing.screening.agent import MinObservations
 from prejectory.processing.screening.cleanup import ExcludeCategories
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Sequence
+    from collections.abc import Iterable, Sequence
 
 
 class AgentData(TypedDict):
@@ -226,7 +226,6 @@ def make_scene(*, passed_agent_ids: frozenset[int] | None = None) -> Scene:
     graph = MapGraph(
         node_positions=np.array([[0.0, 0.0], [1.0, 0.0]], dtype=np.float64),
         edge_indices=np.array([[0], [1]], dtype=np.int32),
-        node_types=np.array([1, 2], dtype=np.int32),
         edge_types=np.array([3], dtype=np.int32),
     )
 
@@ -298,56 +297,3 @@ def assert_scene_record_equal(actual: SceneRecord, expected: SceneRecord) -> Non
                 np.testing.assert_array_equal(left, right)
         else:
             assert left == right
-
-
-class DataFramePresets(TypedDict):
-    single_agent: Callable[[], pl.DataFrame]
-    single_agent_windowed: Callable[[], pl.DataFrame]
-    single_agent_time_split: Callable[[], pl.DataFrame]
-    lane_change_sequences: Callable[[], pl.DataFrame]
-
-
-def scene_df_presets() -> DataFramePresets:
-    return {
-        "single_agent": lambda: make_scene_df(
-            AgentData(id=1, x=[0.0, 1.0, 2.0], y=[0.0, 0.0, 0.0], category="car", frame=[0, 1, 2]),
-        ),
-        "single_agent_windowed": lambda: make_scene_df(
-            AgentData(
-                id=1,
-                x=[0.0, 1.0, 2.0, 3.0],
-                y=[0.0, 0.0, 0.0, 0.0],
-                category="car",
-                frame=[0, 1, 2, 3],
-            ),
-        ),
-        "single_agent_time_split": lambda: make_scene_df(
-            AgentData(
-                id=1,
-                x=[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0],
-                y=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-                category="car",
-                frame=[0, 1, 2, 3, 4, 5, 6, 7],
-            ),
-        ),
-        "lane_change_sequences": lambda: pl.DataFrame({
-            "sequence": [
-                "changing",
-                "changing",
-                "changing",
-                "changing",
-                "changing",
-                "steady",
-                "steady",
-                "steady",
-                "steady",
-                "steady",
-            ],
-            "frame": [0, 1, 2, 3, 4, 0, 1, 2, 3, 4],
-            "id": [1, 1, 1, 1, 1, 2, 2, 2, 2, 2],
-            "x": [0.0, 1.0, 2.0, 3.0, 4.0, 0.0, 1.0, 2.0, 3.0, 4.0],
-            "y": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            "agent_category": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-            "lane_id": [1, 1, 2, 2, 2, 1, 1, 1, 1, 1],
-        }),
-    }

@@ -7,7 +7,7 @@ storage-agnostic in-memory representations of scene records.
 ## Import guide
 
 ``python
-from prejectory.io.readers import DatasetReader, IterableDatasetReader
+from prejectory.io.readers import DatasetReader
 from prejectory.io.readers import PackedReader, PickleReader
 ``
 
@@ -18,37 +18,8 @@ from prejectory.io.readers import PackedReader, PickleReader
   readers
 """
 
-from __future__ import annotations
+from prejectory.io.base import DatasetReader
+from prejectory.io.readers.packed import PackedReader
+from prejectory.io.readers.pickle import PickleReader
 
-from typing import TYPE_CHECKING
-
-from prejectory.core.optional import lazy_dir, resolve_lazy_export
-
-if TYPE_CHECKING:
-    from prejectory.io.base import DatasetReader, IterableDatasetReader
-    from prejectory.io.readers.packed import PackedReader
-    from prejectory.io.readers.pickle import PickleReader
-
-__all__ = [
-    "DatasetReader",
-    "IterableDatasetReader",
-    "PackedReader",
-    "PickleReader",
-]
-
-__lazy_exports__: dict[str, tuple[str, str]] = {
-    "IterableDatasetReader": ("prejectory.io.base", "IterableDatasetReader"),
-    "DatasetReader": ("prejectory.io.base", "DatasetReader"),
-    "PackedReader": ("prejectory.io.readers.packed", "PackedReader"),
-    "PickleReader": ("prejectory.io.readers.pickle", "PickleReader"),
-}
-
-
-def __getattr__(name: str) -> object:
-    """Resolve optional reader exports lazily."""
-    return resolve_lazy_export(globals(), __lazy_exports__, module_name=__name__, name=name)
-
-
-def __dir__() -> list[str]:
-    """Expose lazy reader exports during interactive discovery."""
-    return lazy_dir(globals(), exported_names=list(__lazy_exports__))
+__all__ = ["DatasetReader", "PackedReader", "PickleReader"]

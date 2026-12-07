@@ -128,10 +128,6 @@ class TrajectorySchema:
         """Semantic fields in canonical dataframe order."""
         return tuple(self.fields.fields())
 
-    def has(self, *fields: TrajectoryField | str) -> bool:
-        """Return whether all requested semantic fields are present."""
-        return _contains_fields(self.fields, _resolve_fields(fields))
-
     def column_for(self, field: TrajectoryField | str) -> str | None:
         """Return the canonical physical column name for a semantic field."""
         trajectory_field = _as_trajectory_field(field)
@@ -177,41 +173,33 @@ def _contains_fields(fields: TrajectoryField, required: TrajectoryField) -> bool
     return (fields & required) == required
 
 
-_BASE_FIELDS: Final[TrajectoryField] = (
-    TrajectoryField.FRAME
-    | TrajectoryField.ID
-    | TrajectoryField.AGENT_CATEGORY
-    | TrajectoryField.X
-    | TrajectoryField.Y
-)
-
 POSITIONS_ONLY: Final[TrajectorySchema] = TrajectorySchema.define(
     "positions_only",
-    fields=_BASE_FIELDS,
+    fields=_REQUIRED_FIELDS,
 )
 """Built-in schema containing only positions and the required identifier fields."""
 
 POSITIONS_YAW: Final[TrajectorySchema] = TrajectorySchema.define(
     "positions_yaw",
-    fields=_BASE_FIELDS | TrajectoryField.YAW,
+    fields=_REQUIRED_FIELDS | TrajectoryField.YAW,
 )
 """Built-in schema extending positions with yaw orientation."""
 
 POSITIONS_VELOCITY: Final[TrajectorySchema] = TrajectorySchema.define(
     "positions_velocity",
-    fields=_BASE_FIELDS | TrajectoryField.VX | TrajectoryField.VY,
+    fields=_REQUIRED_FIELDS | TrajectoryField.VX | TrajectoryField.VY,
 )
 """Built-in schema extending positions with planar velocity components."""
 
 POSITIONS_VELOCITY_YAW: Final[TrajectorySchema] = TrajectorySchema.define(
     "positions_velocity_yaw",
-    fields=(_BASE_FIELDS | TrajectoryField.VX | TrajectoryField.VY | TrajectoryField.YAW),
+    fields=(_REQUIRED_FIELDS | TrajectoryField.VX | TrajectoryField.VY | TrajectoryField.YAW),
 )
 """Built-in schema combining positions, velocity, and yaw orientation."""
 
 POSITIONS_VELOCITY_ACCELERATION: Final[TrajectorySchema] = TrajectorySchema.define(
     "positions_velocity_acceleration",
-    fields=_BASE_FIELDS
+    fields=_REQUIRED_FIELDS
     | TrajectoryField.VX
     | TrajectoryField.VY
     | TrajectoryField.AX
@@ -221,7 +209,7 @@ POSITIONS_VELOCITY_ACCELERATION: Final[TrajectorySchema] = TrajectorySchema.defi
 
 CANONICAL: Final[TrajectorySchema] = TrajectorySchema.define(
     "canonical",
-    fields=_BASE_FIELDS
+    fields=_REQUIRED_FIELDS
     | TrajectoryField.VX
     | TrajectoryField.VY
     | TrajectoryField.AX
@@ -242,16 +230,6 @@ _TRAJECTORY_SCHEMAS: Final[dict[str, TrajectorySchema]] = {
     )
 }
 """Registry of built-in trajectory schemas keyed by their stable public names."""
-
-
-def available_trajectory_schemas() -> tuple[TrajectorySchema, ...]:
-    """Return all registered built-in trajectory schemas in stable display order."""
-    return tuple(_TRAJECTORY_SCHEMAS.values())
-
-
-def available_trajectory_schema_names() -> tuple[str, ...]:
-    """Return all registered built-in trajectory schema names."""
-    return tuple(_TRAJECTORY_SCHEMAS)
 
 
 class TrajectorySchemaDefinition(TypedDict):

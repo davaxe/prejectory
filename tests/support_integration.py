@@ -10,7 +10,6 @@ import numpy.typing as npt
 import polars as pl
 
 from prejectory.datasets.registry import dataset_id_for_name
-from prejectory.io.base import WorkerWriterProvider
 from prejectory.io.encoding.common import encode_scene_record
 from prejectory.runtime.executor import open_executor
 
@@ -104,22 +103,17 @@ def assert_basic_map_sanity(graph: MapGraph | None, *, expect_map: bool) -> None
 
     _assert_ndim(graph.node_positions, 2, "map node_positions")
     _assert_ndim(graph.edge_indices, 2, "map edge_indices")
-    _assert_ndim(graph.node_types, 1, "map node_types")
     _assert_ndim(graph.edge_types, 1, "map edge_types")
 
     assert graph.node_positions.shape[1] == 2, "map node_positions must have shape (N, 2)"
     assert graph.edge_indices.shape[0] == 2, "map edge_indices must have shape (2, E)"
 
-    assert graph.node_positions.shape[0] == graph.node_types.shape[0], (
-        "map node count mismatch between node_positions and node_types"
-    )
     assert graph.edge_indices.shape[1] == graph.edge_types.shape[0], (
         "map edge count mismatch between edge_indices and edge_types"
     )
 
     _assert_dtype(graph.node_positions, np.float64, "map node_positions")
     _assert_dtype(graph.edge_indices, np.int32, "map edge_indices")
-    _assert_dtype(graph.node_types, np.int32, "map node_types")
     _assert_dtype(graph.edge_types, np.int32, "map edge_types")
 
     if graph.num_nodes > 0:
@@ -172,7 +166,6 @@ def assert_record_sanity(record: SceneRecord, scene: Scene) -> None:
     _assert_ndim(record.map_edge_indices, 2, "map_edge_indices")
     assert record.map_node_positions.shape[1] == 2, "map_node_positions must have shape (N, 2)"
     assert record.map_edge_indices.shape[0] == 2, "map_edge_indices must have shape (2, E)"
-    _assert_shape(record.map_node_types, (map_num_nodes,), "map_node_types")
     _assert_shape(record.map_edge_types, (map_num_edges,), "map_edge_types")
 
     _assert_finite(record.map_node_positions, "map_node_positions")
@@ -275,19 +268,17 @@ def assert_plan_scene_outputs(
     scene_start: int = 0,
     scene_step: int = 1,
 ) -> PlanSceneAssertionResult:
-    writer_provider = WorkerWriterProvider(
-        create_worker=functools.partial(
-            _create_asserting_scene_writer,
-            output_dir=plan.output_dir,
-            trajectory_schema=plan.trajectory_schema,
-            artifact_dir=artifact_dir,
-            dataset_name=dataset_name,
-            scene_start=scene_start,
-            scene_step=scene_step,
-        ),
+    writer_factory = functools.partial(
+        _create_asserting_scene_writer,
+        output_dir=plan.output_dir,
+        trajectory_schema=plan.trajectory_schema,
+        artifact_dir=artifact_dir,
+        dataset_name=dataset_name,
+        scene_start=scene_start,
+        scene_step=scene_step,
     )
     with open_executor(plan) as executor:
-        progress = executor.execute(writer_provider)
+        progress = executor.execute(writer_factory)
 
     checked_scenes = sum(
         1 for _ in (plan.output_dir / ".integration-scene-assertions").glob("*.json")

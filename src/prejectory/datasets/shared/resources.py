@@ -17,8 +17,6 @@ if TYPE_CHECKING:
 
 
 type MapBuilder = Callable[[Path, MapConfig], MapGraph]
-type NamedPathsFactory = Callable[[Path], Iterable[tuple[str | None, Path]]]
-type SinglePathFactory = Callable[[Path], Path]
 type MapProviderFactory = Callable[
     [Path, ScenesConfig, MapConfig | None],
     AbstractContextManager[MapProvider | None],
@@ -26,100 +24,66 @@ type MapProviderFactory = Callable[
 
 
 @contextmanager
-def open_named_shared_map_resources(
-    *,
+def _open_shared_maps(
     map_config: MapConfig | None,
-    named_paths: Iterable[tuple[str | None, Path]],
+    paths: Path | Iterable[tuple[str | None, Path]],
     build_map: MapBuilder,
 ) -> Generator[MapProvider | None]:
-    """Open shared-memory map resources keyed by explicit names."""
+    """Build maps into shared memory: one map for every key, or one map per named key."""
     if map_config is None:
         yield None
         return
 
+    named = [(None, paths)] if isinstance(paths, Path) else list(paths)
     handles: list[SharedMemory] = []
-    mappings: dict[str | None, str] = {}
-    for key, path in named_paths:
-        handle = apply_map_config(build_map(path, map_config), map_config).to_shared()
-        handles.append(handle)
-        mappings[key] = handle.name
-
     try:
-        yield SharedMapProvider(shared_names=mappings, extractor=extract_fn(map_config.extraction))
-
+        for _, path in named:
+            handles.append(apply_map_config(build_map(path, map_config), map_config).to_shared())
+        shared_names = (
+            handles[0].name
+            if isinstance(paths, Path)
+            else {key: handle.name for (key, _), handle in zip(named, handles, strict=True)}
+        )
+        yield SharedMapProvider(
+            shared_names=shared_names,
+            extractor=extract_fn(map_config.extraction),
+        )
     finally:
         for handle in handles:
             handle.close()
             handle.unlink()
 
 
-@contextmanager
-def open_single_shared_map_resource(
-    *,
-    map_config: MapConfig | None,
-    map_path: Path,
-    build_map: MapBuilder,
-) -> Generator[MapProvider | None]:
-    """Open a single shared-memory map resource."""
-    if map_config is None:
-        yield None
-        return
-
-    handle = apply_map_config(build_map(map_path, map_config), map_config).to_shared()
-    try:
-        yield SharedMapProvider(
-            shared_names=handle.name,
-            extractor=extract_fn(map_config.extraction),
-        )
-    finally:
-        handle.close()
-        handle.unlink()
-
-
 def named_shared_map_resources_factory(
     *,
-    named_paths: NamedPathsFactory,
+    named_paths: Callable[[Path], Iterable[tuple[str | None, Path]]],
     build_map: MapBuilder,
 ) -> MapProviderFactory:
     """Return a registry map-provider factory for named shared maps."""
 
-    @contextmanager
     def _factory(
         root: Path,
-        scenes: ScenesConfig,
+        _scenes: ScenesConfig,
         map_config: MapConfig | None,
-    ) -> Generator[MapProvider | None]:
-        _ = scenes
-        with open_named_shared_map_resources(
-            map_config=map_config,
-            named_paths=named_paths(root),
-            build_map=build_map,
-        ) as map_provider:
-            yield map_provider
+    ) -> AbstractContextManager[MapProvider | None]:
+        return _open_shared_maps(map_config, named_paths(root), build_map)
 
     return _factory
 
 
 def single_shared_map_resource_factory(
     *,
-    map_path: SinglePathFactory,
+    map_path: Callable[[Path], Path],
     build_map: MapBuilder,
 ) -> MapProviderFactory:
-    """Return a registry map-provider factory for one shared map."""
+    """Return a registry map-provider factory for one shared map used by every scene."""
 
-    @contextmanager
     def _factory(
         root: Path,
-        scenes: ScenesConfig,
+        _scenes: ScenesConfig,
         map_config: MapConfig | None,
-    ) -> Generator[MapProvider | None]:
-        _ = scenes
-        with open_single_shared_map_resource(
-            map_config=map_config,
-            map_path=map_path(root),
-            build_map=build_map,
-        ) as map_provider:
-            yield map_provider
+    ) -> AbstractContextManager[MapProvider | None]:
+        return _open_shared_maps(map_config, map_path(root), build_map)
 
     return _factory
 
