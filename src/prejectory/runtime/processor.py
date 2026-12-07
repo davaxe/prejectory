@@ -1,5 +1,4 @@
 # ruff: file-ignore[private-member-access] - Internal plan/config consumers.
-# pyright: reportPrivateUsage=false
 """Runtime DatasetSource processing and scene materialization."""
 
 from __future__ import annotations

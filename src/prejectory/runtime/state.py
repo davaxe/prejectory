@@ -37,7 +37,7 @@ def split_key(split: DatasetSplit | None) -> SplitKey:
     """Return the split-count key for a split assignment."""
     if split is None:
         return "unsplit"
-    return split.value  # type: ignore[return-value]
+    return split.value
 
 
 @dataclass(frozen=True, slots=True)

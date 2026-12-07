@@ -71,7 +71,7 @@ test = [
 
 lint = ["ruff>=0.11"]
 
-typecheck = ["basedpyright>=1.0.0", "scipy-stubs", "ty>=0.0.99"]
+typecheck = ["scipy-stubs", "ty>=1.1.0"]
 
 build = ["build>=1.2.2", "twine>=6.2.0"]
 
@@ -109,10 +109,6 @@ filterwarnings = [
 [tool.coverage.run]
 branch = true
 omit = ["src/prejectory/datasets/*/protos/*.py"]
-
-[tool.ty.src]
-# Match generated protobuf modules and proto directories at any depth.
-exclude = ["**/*_pb2.py", "**/*_pb2_grpc.py", "**/*_pb2.pyi", "**/protos/**"]
 
 [tool.coverage.report]
 show_missing = true
@@ -176,30 +172,24 @@ skip-magic-trailing-comma = false
 [tool.ruff.lint.isort]
 split-on-trailing-comma = false
 
-[tool.basedpyright]
-pythonVersion = "3.12"
-pythonPlatform = "All"
-typeCheckingMode = "recommended"
-include = ["src", "tests"]
-exclude = [
-    "protos",
-    "**/protos",
-    "**/*_pb2.py",
-    "**/*_pb2.pyi",
-    "**/*_pb2_grpc.py",
-]
-ignore = [
-    "protos",
-    "**/protos",
-    "**/*_pb2.py",
-    "**/*_pb2.pyi",
-    "**/*_pb2_grpc.py",
-]
-reportAny = false
-reportExplicitAny = false
-reportMissingTypeStubs = false
-reportPrivateImportUsage = false
-reportUnknownMemberType = false
+[tool.ty.environment]
+python-version = "3.12"
+# Check against every platform, not only the one running ty.
+python-platform = "all"
+
+[tool.ty.src]
+include = ["src", "tests", "examples"]
+# Match generated protobuf modules and proto directories at any depth.
+exclude = ["**/*_pb2.py", "**/*_pb2_grpc.py", "**/*_pb2.pyi", "**/protos/**"]
+
+[tool.ty.rules]
+# Opt-in rules. CI runs with --error-on-warning, so these fail the build.
+missing-override-decorator = "warn"
+missing-type-argument = "warn"
+possibly-unresolved-reference = "warn"
+possibly-missing-attribute = "warn"
+possibly-missing-import = "warn"
+blanket-ignore-comment = "warn"
 
 # [tool.uv.sources]
 # prejectory-viz = { path = "../prejectory-viz", editable = true }

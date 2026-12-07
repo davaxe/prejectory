@@ -1,5 +1,4 @@
 # ruff: file-ignore[private-member-access] - Internal plan/config consumers.
-# pyright: reportPrivateUsage=false
 """Writer factories for the built-in storage backends.
 
 - `packed` writes scene-contiguous part files read through memory maps

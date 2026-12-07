@@ -1,5 +1,4 @@
 # ruff: file-ignore[private-member-access] - Internal plan/config consumers.
-# pyright: reportPrivateUsage=false
 """Public runtime entry points."""
 
 from __future__ import annotations

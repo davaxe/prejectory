@@ -1,6 +1,4 @@
 # ruff: file-ignore[private-member-access] - Internal plan/config consumers.
-# pyright: reportPrivateUsage=false
-# pyright: standard
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, TypedDict

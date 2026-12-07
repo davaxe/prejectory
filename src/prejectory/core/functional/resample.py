@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
-SEGMENT_COLUMN: Final = "_resample_segment"
+SEGMENT_COLUMN: Final[str] = "_resample_segment"
 
 type EmittedDerivative = Literal["velocity", "acceleration"]
 type Interpolator = PPoly

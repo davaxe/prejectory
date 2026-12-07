@@ -1,5 +1,4 @@
 # ruff: file-ignore[private-member-access] - Internal plan/config consumers.
-# pyright: reportPrivateUsage=false
 """Presentation helpers for the optional prejectory CLI."""
 
 from __future__ import annotations

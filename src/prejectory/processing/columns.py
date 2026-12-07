@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Final
 
-FRAME: Final = "frame"
-AGENT_ID: Final = "id"
-CATEGORY: Final = "agent_category"
-X: Final = "x"
-Y: Final = "y"
+FRAME: Final[str] = "frame"
+AGENT_ID: Final[str] = "id"
+CATEGORY: Final[str] = "agent_category"
+X: Final[str] = "x"
+Y: Final[str] = "y"

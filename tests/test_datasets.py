@@ -128,7 +128,7 @@ def test_datasets_mocked_registry_smoke(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("prejectory.runtime.api.get_dataset", lambda _: demo_descriptor())  # pyright: ignore[reportUnknownArgumentType, reportUnknownLambdaType]
+    monkeypatch.setattr("prejectory.runtime.api.get_dataset", lambda _: demo_descriptor())
 
     input_dir = tmp_path / "input"
     output_dir = tmp_path / "output"
