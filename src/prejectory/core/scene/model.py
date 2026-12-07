@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, override
 
 import polars as pl
@@ -155,16 +156,21 @@ class Scene:
         if self.schema == schema and _matches_physical_schema(self.frame.schema, schema.physical):
             return self
 
-        return replace(
-            self,
-            frame=_convert_frame(
-                self.frame,
-                source=self.schema,
-                target=schema,
-                sample_time=self.sample_time,
-            ),
-            schema=schema,
+        frame = _convert_frame(
+            self.frame,
+            source=self.schema,
+            target=schema,
+            sample_time=self.sample_time,
         )
+        if not _matches_physical_schema(frame.schema, schema.physical):
+            msg = _get_schema_mismatch_message(
+                actual=frame.schema, expected=schema.physical, schema_name=schema.name
+            )
+            raise TrajectorySchemaError(msg)
+        # Conversion reorders rows and adds derived columns but keeps the
+        # validated columns' values and dtypes, so the frame checks in
+        # `__post_init__` would only repeat themselves.
+        return _replace_unvalidated(self, frame=frame, schema=schema)
 
     @override
     def __repr__(self) -> str:
@@ -180,6 +186,14 @@ class Scene:
             f"frame=DataFrame({rows} rows x {cols} cols)"
             ")"
         )
+
+
+def _replace_unvalidated(scene: Scene, **changes: object) -> Scene:
+    """Return a copy of `scene` with `changes`, skipping the `__post_init__` checks."""
+    updated = copy.copy(scene)
+    for name, value in changes.items():
+        object.__setattr__(updated, name, value)  # ruff: ignore[unnecessary-dunder-call] - frozen dataclass
+    return updated
 
 
 def derived_trajectory_fields(
@@ -277,24 +291,26 @@ def _validate_scene_frame(data: pl.DataFrame, *, horizon_frames: int) -> None:
         raise ValueError(msg)
 
     required = ("frame", "id", "x", "y", "agent_category")
-    null_counts = data.select([pl.col(column).is_null().any().alias(column) for column in required])
-    if any(bool(value) for value in null_counts.row(0)):
-        msg = "Scene frame contains null values in required trajectory columns."
-        raise ValueError(msg)
-
-    if not data.select(pl.col("x").is_finite().all() & pl.col("y").is_finite().all()).item():
-        msg = "Scene positions must contain only finite values."
-        raise ValueError(msg)
-
-    duplicates = data.select(pl.struct("id", "frame").is_duplicated().any()).item()
-    if duplicates:
-        msg = "Scene frame contains duplicate observations for an agent and frame."
-        raise ValueError(msg)
-
-    frame_min, frame_max = data.select(
+    # One query for every check; the checks then fail in the order listed.
+    has_nulls, all_finite, has_duplicates, frame_min, frame_max = data.select(
+        pl.any_horizontal([pl.col(column).is_null().any() for column in required]).alias("nulls"),
+        (pl.col("x").is_finite().all() & pl.col("y").is_finite().all()).alias("finite"),
+        pl.struct("id", "frame").is_duplicated().any().alias("duplicates"),
         pl.col("frame").min().alias("frame_min"),
         pl.col("frame").max().alias("frame_max"),
     ).row(0)
+    if has_nulls:
+        msg = "Scene frame contains null values in required trajectory columns."
+        raise ValueError(msg)
+
+    if not all_finite:
+        msg = "Scene positions must contain only finite values."
+        raise ValueError(msg)
+
+    if has_duplicates:
+        msg = "Scene frame contains duplicate observations for an agent and frame."
+        raise ValueError(msg)
+
     if int(frame_max) - int(frame_min) >= horizon_frames:
         msg = (
             "Scene frame span exceeds the declared horizon: "

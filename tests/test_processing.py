@@ -7,9 +7,11 @@ from typing import TYPE_CHECKING
 import polars as pl
 import pytest
 
+from prejectory.config.models import LaneChangeConfig, ScenesConfig, ScreeningConfig, WindowConfig
 from prejectory.core import AgentCategory
 from prejectory.core.functional.resample import ResampleSpec, resample
 from prejectory.processing.loading.assigner import StatelessWeightedAssigner
+from prejectory.processing.models import TrajectoryPipelinePlan
 from prejectory.processing.screening import (
     AgentCategorySelector,
     PassingRequirement,
@@ -20,6 +22,7 @@ from prejectory.processing.screening import (
     scene,
 )
 from prejectory.processing.screening.screen import screen_data
+from prejectory.processing.trajectory import build_trajectory_processing_stages
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -370,3 +373,82 @@ def test_downsampling_can_share_scene_time_origin_across_agents() -> None:
 
     assert result.filter(pl.col("id") == 1)["frame"].to_list() == [0, 1]
     assert result.filter(pl.col("id") == 2)["frame"].to_list() == [1]
+
+
+def test_screening_skips_agent_rules_for_rejected_scenes() -> None:
+    df = pl.DataFrame({
+        "id": [1, 1, 2, 2],
+        "frame": [0, 1, 0, 1],
+        "x": [0.0, 5.0, 0.0, 0.0],
+        "y": [0.0, 0.0, 0.0, 0.0],
+    })
+    rules = ScreeningRuleSet.define(
+        scene_rules=[scene.AgentRange(minimum=3)],
+        agent_rules=[agent.MinDistance(minimum=1.0)],
+    )
+
+    result = screen_data(df, rules)
+
+    assert not result.passes_scene
+    assert result.passed_agent_ids is None
+
+
+@pytest.mark.parametrize(("agent_ids", "passes"), [([1], True), ([1, 2], False)])
+def test_every_scene_rule_must_pass(*, agent_ids: list[int], passes: bool) -> None:
+    df = pl.DataFrame({"id": agent_ids, "frame": [0] * len(agent_ids)})
+    rules = ScreeningRuleSet.define(
+        scene_rules=[
+            scene.AgentRange(minimum=1, rule_id="at_least_one"),
+            scene.AgentRange(maximum=1, rule_id="at_most_one"),
+        ],
+    )
+
+    assert screen_data(df, rules).passes_scene is passes
+
+
+def test_lane_change_candidates_dropped_before_screening_have_no_output() -> None:
+    lane_changes = [
+        (1, 60, AgentCategory.CAR),
+        (2, 130, AgentCategory.TRUCK),  # Removed by cleanup, so only positive before it.
+        (3, None, AgentCategory.CAR),
+        (4, None, AgentCategory.CAR),
+        (5, 100, AgentCategory.CAR),
+    ]
+    rows = [
+        {
+            "frame": frame,
+            "id": agent_id,
+            "x": float(frame),
+            "y": 0.0,
+            "agent_category": category,
+            "lane_id": 1 if change_at is None or frame < change_at else 2,
+        }
+        for agent_id, change_at, category in lane_changes
+        for frame in range(200)
+    ]
+    scenes = ScenesConfig(
+        horizon_frames=40,
+        sample_time=0.1,
+        window=WindowConfig(step=10),
+        lane_change=LaneChangeConfig(persist=5, negative_keep_every=4),
+    )
+    screening = ScreeningConfig(
+        cleanup={"drop_trucks": cleanup.ExcludeCategories.define(AgentCategory.TRUCK)},
+        scenes={"min_agents": scene.AgentRange(minimum=2)},
+    )
+    stages = build_trajectory_processing_stages(
+        TrajectoryPipelinePlan(scenes=scenes, screening=screening)
+    )
+
+    dropped = kept = 0
+    for candidate in stages.iter_prescreen_frames(pl.DataFrame(rows)):
+        screened = stages.screen(candidate)
+        outputs = list(stages.iter_output_frames(screened.frame)) if screened.passes_scene else []
+        if stages.drops_before_screening(candidate):
+            dropped += 1
+            assert outputs == []
+        else:
+            kept += len(outputs)
+
+    assert dropped > 0
+    assert kept > 0

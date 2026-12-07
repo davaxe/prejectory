@@ -169,6 +169,10 @@ class RuntimeProcessor:
             stages = self._processing_stages_for_loader()
 
             for candidate_frame in stages.iter_prescreen_frames(data.frame):
+                if stages.drops_before_screening(candidate_frame):
+                    # Still counted, so split assignment by scene index is unchanged.
+                    scene_index += 1
+                    continue
                 screening = stages.screen(candidate_frame)
                 candidate = partial(
                     SceneCandidate,
