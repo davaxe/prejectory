@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass, replace
 from functools import cached_property
 from itertools import starmap
 from typing import TYPE_CHECKING, Any, ClassVar, override
@@ -33,7 +34,22 @@ class NuScenesStyleLoaderOptions(LoaderOptionsModel):
     drop_full_category_regex: list[str] = Field(default_factory=lambda: ["object"])
 
 
-class NuScenesStyleLoader(SceneLoader[str, NuScenesStyleLoaderOptions]):
+@dataclass(frozen=True, slots=True)
+class NuScenesStyleScene:
+    """Payload of one nuScenes-style scene source."""
+
+    token: str
+    """Scene token."""
+    tracks: pl.DataFrame | None = None
+    """The scene's trajectory rows, attached when sources are iterated.
+
+    All scenes are built from tables shared by the whole dataset, so they are
+    built once in the process that iterates sources and sent along with each
+    source; a worker process would otherwise read every table itself.
+    """
+
+
+class NuScenesStyleLoader(SceneLoader[NuScenesStyleScene, NuScenesStyleLoaderOptions]):
     """Shared base for datasets that follow the nuScenes metadata layout."""
 
     metadata_dir_parts: ClassVar[tuple[tuple[str, ...], ...]] = ()
@@ -41,6 +57,8 @@ class NuScenesStyleLoader(SceneLoader[str, NuScenesStyleLoaderOptions]):
     source_identifier_field: ClassVar[str] = "name"
     """Scene-row field used as the public `DatasetSource` identifier."""
     bad_first_step_threshold_meters: ClassVar[float | None] = None
+    ego_pose_channel: ClassVar[str] = "LIDAR_TOP"
+    """Sensor channel whose key-frame reading gives a sample's ego pose."""
 
     def __init__(
         self,
@@ -54,9 +72,16 @@ class NuScenesStyleLoader(SceneLoader[str, NuScenesStyleLoaderOptions]):
         )
         self._scene_cache: dict[str, pl.DataFrame] = {}
 
+    @override
+    def __getstate__(self) -> dict[str, object]:
+        """Return the pickled state without loaded scenes; sources carry their own."""
+        state = self.__dict__.copy()
+        state["_scene_cache"] = {}
+        return state
+
     @cached_property
-    def _sources(self) -> dict[DatasetSplit, list[DatasetSource[str]]]:
-        sources: dict[DatasetSplit, list[DatasetSource[str]]] = {
+    def _sources(self) -> dict[DatasetSplit, list[DatasetSource[NuScenesStyleScene]]]:
+        sources: dict[DatasetSplit, list[DatasetSource[NuScenesStyleScene]]] = {
             split: [] for split in self.native_splits
         }
 
@@ -75,24 +100,30 @@ class NuScenesStyleLoader(SceneLoader[str, NuScenesStyleLoaderOptions]):
             sources[self.split_from_scene_row(row)].append(
                 DatasetSource(
                     identifier=str(row[self.source_identifier_field]),
-                    payload=str(row["token"]),
+                    payload=NuScenesStyleScene(str(row["token"])),
                     map_key=log_to_map.get(str(row["log_token"])),
                 ),
             )
         return sources
 
     @override
-    def iter_sources_for(self, split: DatasetSplit) -> Iterable[DatasetSource[str]]:
-        yield from self._sources.get(split, [])
+    def iter_sources_for(self, split: DatasetSplit) -> Iterable[DatasetSource[NuScenesStyleScene]]:
+        self._ensure_dataset_loaded()
+        for source in self._sources.get(split, []):
+            token = source.payload.token
+            yield replace(source, payload=replace(source.payload, tracks=self._scene_cache[token]))
 
     @override
     def count_sources_for(self, split: DatasetSplit) -> int | None:
         return len(self._sources.get(split, []))
 
     @override
-    def load_source(self, source: DatasetSource[str]) -> Iterable[LoadedSourceFrame]:
-        self._ensure_dataset_loaded()
-        scenes = self._scene_cache[source.payload].drop(["scene_token", "scene_name", "map"]).lazy()
+    def load_source(self, source: DatasetSource[NuScenesStyleScene]) -> Iterable[LoadedSourceFrame]:
+        tracks = source.payload.tracks
+        if tracks is None:
+            self._ensure_dataset_loaded()
+            tracks = self._scene_cache[source.payload.token]
+        scenes = tracks.drop(["scene_token", "scene_name", "map"]).lazy()
         filters = [~pl.col("status").is_in(self.loader_options.drop_status)]
         filters.extend(
             ~pl.col("full_category").str.contains(regex)
@@ -113,14 +144,21 @@ class NuScenesStyleLoader(SceneLoader[str, NuScenesStyleLoaderOptions]):
             return
         dfs = {name: self._load_table(name) for name in _SCHEMAS}
         timeline_lf = build_scene_timeline(dfs["sample"], dfs["scene"], dfs["log"])
+        sample_ego_lf = select_sample_ego_positions(
+            timeline_lf,
+            dfs["sample_data"],
+            dfs["ego_pose"],
+            dfs["calibrated_sensor"],
+            dfs["sensor"],
+            channel=self.ego_pose_channel,
+        )
         if self.bad_first_step_threshold_meters is not None:
             timeline_lf = drop_first_samples_with_large_ego_jump(
                 timeline_lf,
-                dfs["sample_data"],
-                dfs["ego_pose"],
+                sample_ego_lf,
                 threshold_meters=self.bad_first_step_threshold_meters,
             )
-        ego_lf = extract_ego_tracks(timeline_lf, dfs["sample_data"], dfs["ego_pose"])
+        ego_lf = extract_ego_tracks(timeline_lf, sample_ego_lf)
         agents_lf = extract_agent_tracks(
             timeline_lf,
             dfs["sample_annotation"],
@@ -191,28 +229,63 @@ def renumber_scene_timeline(timeline_lf: pl.LazyFrame) -> pl.LazyFrame:
     )
 
 
-def drop_first_samples_with_large_ego_jump(
+def select_sample_ego_positions(
     timeline_lf: pl.LazyFrame,
     sample_data_lf: pl.LazyFrame,
     ego_pose_lf: pl.LazyFrame,
+    calibrated_sensor_lf: pl.LazyFrame,
+    sensor_lf: pl.LazyFrame,
+    *,
+    channel: str,
+) -> pl.LazyFrame:
+    """Return one ego position (`sample_token`, `x`, `y`) per timeline sample."""
+    channels = calibrated_sensor_lf.select(
+        pl.col("token").alias("calibrated_sensor_token"), "sensor_token"
+    ).join(
+        sensor_lf.select(pl.col("token").alias("sensor_token"), "channel"),
+        on="sensor_token",
+        how="left",
+    )
+    readings = sample_data_lf.select(
+        pl.col("token").alias("reading_token"),
+        "sample_token",
+        "ego_pose_token",
+        "calibrated_sensor_token",
+        "is_key_frame",
+        pl.col("timestamp").alias("reading_timestamp"),
+    ).join(channels, on="calibrated_sensor_token", how="left")
+    preference = [
+        pl.col("is_key_frame").fill_null(value=False).not_(),
+        pl.col("channel").eq(channel).fill_null(value=False).not_(),
+        (pl.col("reading_timestamp") - pl.col("timestamp")).abs(),
+        pl.col("reading_token"),
+    ]
+    return (
+        timeline_lf
+        .select("sample_token", "timestamp")
+        .join(readings, on="sample_token")
+        .group_by("sample_token")
+        .agg(pl.col("ego_pose_token").sort_by(preference).first())
+        .join(ego_pose_lf, left_on="ego_pose_token", right_on="token")
+        .select(
+            "sample_token",
+            pl.col("translation").list.get(0).alias("x"),
+            pl.col("translation").list.get(1).alias("y"),
+        )
+    )
+
+
+def drop_first_samples_with_large_ego_jump(
+    timeline_lf: pl.LazyFrame,
+    sample_ego_lf: pl.LazyFrame,
     *,
     threshold_meters: float,
 ) -> pl.LazyFrame:
     """Drop scene-start rows whose next ego step exceeds a distance threshold."""
     bad_first_samples_lf = (
         timeline_lf
-        .join(sample_data_lf.select(["sample_token", "ego_pose_token"]), on="sample_token")
-        .group_by("sample_token", maintain_order=False)
-        .first()
-        .join(ego_pose_lf, left_on="ego_pose_token", right_on="token")
-        .select(
-            "scene_token",
-            "sample_token",
-            "timestamp",
-            "frame",
-            pl.col("translation").list.get(0).alias("x"),
-            pl.col("translation").list.get(1).alias("y"),
-        )
+        .join(sample_ego_lf, on="sample_token")
+        .select("scene_token", "sample_token", "timestamp", "frame", "x", "y")
         .sort(["scene_token", "frame"])
         .with_columns(
             pl.col("x").shift(-1).over("scene_token").alias("next_x"),
@@ -234,28 +307,20 @@ def drop_first_samples_with_large_ego_jump(
 
 def extract_ego_tracks(
     timeline_lf: pl.LazyFrame,
-    sample_data_lf: pl.LazyFrame,
-    ego_pose_lf: pl.LazyFrame,
+    sample_ego_lf: pl.LazyFrame,
     ego_id: int = 0,
     ego_category: int = AgentCategory.CAR,
 ) -> pl.LazyFrame:
     """Extract ego positions aligned to the shared scene timeline."""
-    return (
-        timeline_lf
-        .join(sample_data_lf.select(["sample_token", "ego_pose_token"]), on="sample_token")
-        .group_by("sample_token", maintain_order=False)
-        .first()
-        .join(ego_pose_lf, left_on="ego_pose_token", right_on="token")
-        .select(
-            *("scene_token", "scene_name", "map", "frame"),
-            pl.lit(ego_id, dtype=pl.Int32).alias("id"),
-            pl.col("translation").list.get(0).alias("x"),
-            pl.col("translation").list.get(1).alias("y"),
-            pl.lit(ego_category, dtype=pl.Int32).alias("agent_category"),
-            pl.lit("vehicle.ego.car").alias("full_category"),
-            pl.lit("moving").alias("status"),
-            pl.lit("moving").alias("full_status"),
-        )
+    return timeline_lf.join(sample_ego_lf, on="sample_token").select(
+        *("scene_token", "scene_name", "map", "frame"),
+        pl.lit(ego_id, dtype=pl.Int32).alias("id"),
+        "x",
+        "y",
+        pl.lit(ego_category, dtype=pl.Int32).alias("agent_category"),
+        pl.lit("vehicle.ego.car").alias("full_category"),
+        pl.lit("moving").alias("status"),
+        pl.lit("moving").alias("full_status"),
     )
 
 
@@ -344,6 +409,8 @@ _SCHEMAS: dict[str, pl.Schema] = {
         "last_annotation_token": pl.String,
     }),
     "category": pl.Schema({"token": pl.String, "name": pl.String, "description": pl.String}),
+    "calibrated_sensor": pl.Schema({"token": pl.String, "sensor_token": pl.String}),
+    "sensor": pl.Schema({"token": pl.String, "channel": pl.String, "modality": pl.String}),
     "attribute": pl.Schema({"token": pl.String, "name": pl.String, "description": pl.String}),
     "ego_pose": pl.Schema({
         "token": pl.String,

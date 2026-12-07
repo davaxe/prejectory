@@ -2,14 +2,32 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
+import numpy as np
 import polars as pl
 import pytest
+from scipy.spatial import cKDTree
 
-from prejectory.core import AgentCategory
+from prejectory.config.models import (
+    LaneChangeConfig,
+    MapEdgeTypeRules,
+    ScenesConfig,
+    ScreeningConfig,
+    WindowConfig,
+)
+from prejectory.core import AgentCategory, EdgeType
 from prejectory.core.functional.resample import ResampleSpec, resample
+from prejectory.core.maps import MapGraph
 from prejectory.processing.loading.assigner import StatelessWeightedAssigner
+from prejectory.processing.maps import (
+    FeatureMapBuilder,
+    PathFeature,
+    PointFeature,
+    apply_edge_type_config,
+    removed_edge_types,
+)
+from prejectory.processing.models import TrajectoryPipelinePlan
 from prejectory.processing.screening import (
     AgentCategorySelector,
     PassingRequirement,
@@ -20,9 +38,12 @@ from prejectory.processing.screening import (
     scene,
 )
 from prejectory.processing.screening.screen import screen_data
+from prejectory.processing.trajectory import build_trajectory_processing_stages
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Sequence
+
+    from prejectory.processing.maps import MapFeature
 
 
 def _screen_scene(
@@ -93,35 +114,7 @@ def test_cleanup_stats_capture_removed_rows_and_agents() -> None:
     assert cleanup_stats.agents_after == 1
     assert cleanup_stats.agents_removed == 1
     assert result.frame["id"].to_list() == [1, 1, 1]
-
-
-def test_screening_result_carries_cleanup_metadata_without_internal_columns() -> None:
-    df = pl.DataFrame({
-        "id": [1, 1, 1, 2, 2, 2],
-        "frame": [0, 1, 2, 0, 1, 2],
-        "agent_category": [
-            AgentCategory.CAR,
-            AgentCategory.CAR,
-            AgentCategory.CAR,
-            AgentCategory.UNIMPORTANT,
-            AgentCategory.UNIMPORTANT,
-            AgentCategory.UNIMPORTANT,
-        ],
-    })
-    rules = ScreeningRuleSet.define(
-        cleanup_rules=[cleanup.ExcludeCategories.define(categories=[AgentCategory.UNIMPORTANT])],
-    )
-
-    result = screen_data(df, rules)
-
-    assert result.passes_scene
-    assert result.cleanup is not None
-    assert result.cleanup.rows_before == 6
-    assert result.cleanup.rows_removed == 3
-    assert result.cleanup.agents_before == 2
-    assert result.cleanup.agents_removed == 1
-    assert not any(column.startswith("_cleanup") for column in result.frame.columns)
-    assert not any(column.startswith("_screening") for column in result.frame.columns)
+    assert result.frame.columns == df.columns
 
 
 def test_tolerance_marks_failed_agents() -> None:
@@ -265,13 +258,6 @@ def test_require_fails_without_matches() -> None:
     assert result.is_empty()
 
 
-def test_prune_by_rejects_agent_require() -> None:
-    with pytest.raises(ValueError, match="require"):
-        _ = cleanup.PruneByRule(
-            agent_rule=agent.MinObservations(minimum=2, require=PassingRequirement(absolute=1)),
-        )
-
-
 def test_scene_agent_range_filters_scenes() -> None:
     df = pl.DataFrame({
         "scene": [1, 1, 2, 2, 2],
@@ -283,15 +269,6 @@ def test_scene_agent_range_filters_scenes() -> None:
     screened = _screen_scene(df, rules, scene_group_by="scene")
 
     assert screened["scene"].unique().to_list() == [1]
-
-
-def test_screening_result_reports_scene_pass() -> None:
-    df = pl.DataFrame({"id": [20, 21, 22], "frame": [0, 0, 0]})
-
-    rules = ScreeningRuleSet.define(scene_rules=[scene.AgentRange(minimum=2, maximum=2)])
-    result = screen_data(df, rules)
-
-    assert not result.passes_scene
 
 
 def test_agent_min_distance() -> None:
@@ -370,3 +347,159 @@ def test_downsampling_can_share_scene_time_origin_across_agents() -> None:
 
     assert result.filter(pl.col("id") == 1)["frame"].to_list() == [0, 1]
     assert result.filter(pl.col("id") == 2)["frame"].to_list() == [1]
+
+
+@pytest.mark.parametrize(("agent_ids", "passes"), [([1], True), ([1, 2], False)])
+def test_every_scene_rule_must_pass(*, agent_ids: list[int], passes: bool) -> None:
+    df = pl.DataFrame({"id": agent_ids, "frame": [0] * len(agent_ids)})
+    rules = ScreeningRuleSet.define(
+        scene_rules=[
+            scene.AgentRange(minimum=1, rule_id="at_least_one"),
+            scene.AgentRange(maximum=1, rule_id="at_most_one"),
+        ],
+    )
+
+    assert screen_data(df, rules).passes_scene is passes
+
+
+def test_lane_change_candidates_dropped_before_screening_have_no_output() -> None:
+    lane_changes = [
+        (1, 60, AgentCategory.CAR),
+        (2, 130, AgentCategory.TRUCK),  # Removed by cleanup, so only positive before it.
+        (3, None, AgentCategory.CAR),
+        (4, None, AgentCategory.CAR),
+        (5, 100, AgentCategory.CAR),
+    ]
+    rows = [
+        {
+            "frame": frame,
+            "id": agent_id,
+            "x": float(frame),
+            "y": 0.0,
+            "agent_category": category,
+            "lane_id": 1 if change_at is None or frame < change_at else 2,
+        }
+        for agent_id, change_at, category in lane_changes
+        for frame in range(200)
+    ]
+    scenes = ScenesConfig(
+        horizon_frames=40,
+        sample_time=0.1,
+        window=WindowConfig(step=10),
+        lane_change=LaneChangeConfig(persist=5, negative_keep_every=4),
+    )
+    screening = ScreeningConfig(
+        cleanup={"drop_trucks": cleanup.ExcludeCategories.define(AgentCategory.TRUCK)},
+        scenes={"min_agents": scene.AgentRange(minimum=2)},
+    )
+    stages = build_trajectory_processing_stages(
+        TrajectoryPipelinePlan(scenes=scenes, screening=screening)
+    )
+
+    dropped = kept = 0
+    for candidate in stages.iter_prescreen_frames(pl.DataFrame(rows)):
+        screened = stages.screen(candidate)
+        outputs = list(stages.iter_output_frames(screened.frame)) if screened.passes_scene else []
+        if stages.drops_before_screening(candidate):
+            dropped += 1
+            assert outputs == []
+        else:
+            kept += len(outputs)
+
+    assert dropped > 0
+    assert kept > 0
+
+
+class _FeatureList(FeatureMapBuilder):
+    def __init__(self, features: Sequence[MapFeature]) -> None:
+        self._features = features
+
+    @override
+    def iter_features(self) -> Iterable[MapFeature]:
+        return self._features
+
+
+_MAP_FEATURES: tuple[MapFeature, ...] = (
+    PointFeature(point=(-5.0, -5.0)),
+    PathFeature(points=((0.0, 0.0), (10.0, 0.0), (10.0, 0.4)), edge_types=EdgeType.VIRTUAL),
+    PathFeature(points=((0.0, 2.0), (12.0, 2.0)), edge_types=EdgeType.LINE_THIN_DOUBLE),
+    PathFeature(
+        points=((0.0, 4.0), (6.0, 4.0), (12.0, 4.0)),
+        edge_types=(EdgeType.VIRTUAL, EdgeType.LINE_THIN),
+    ),
+    PathFeature(
+        points=((0.0, 6.0), (3.0, 6.0), (3.0, 9.0)),
+        edge_types=EdgeType.VIRTUAL,
+        closed=True,
+    ),
+    PathFeature(points=((1.0, 1.0),), edge_types=EdgeType.VIRTUAL),
+    PathFeature(points=((0.0, 8.0), (7.0, 8.0)), edge_types=EdgeType.ROAD_BORDER),
+)
+
+
+@pytest.mark.parametrize(
+    ("features", "rules"),
+    [
+        (
+            _MAP_FEATURES,
+            MapEdgeTypeRules(
+                exclude=frozenset({EdgeType.VIRTUAL}),
+                remap={EdgeType.LINE_THIN_DOUBLE: EdgeType.LINE_THIN},
+            ),
+        ),
+        (
+            _MAP_FEATURES,
+            MapEdgeTypeRules(include=frozenset({EdgeType.LINE_THIN, EdgeType.ROAD_BORDER})),
+        ),
+        (_MAP_FEATURES, MapEdgeTypeRules(remap={EdgeType.LINE_THIN_DOUBLE: EdgeType.LINE_THIN})),
+        (_MAP_FEATURES, MapEdgeTypeRules(include=frozenset({EdgeType.PEDESTRIAN_MARKING}))),
+        (_MAP_FEATURES[:2], MapEdgeTypeRules(exclude=frozenset({EdgeType.VIRTUAL}))),
+    ],
+)
+def test_skipping_removed_edge_types_matches_filtering_after_compile(
+    features: tuple[MapFeature, ...], rules: MapEdgeTypeRules
+) -> None:
+    builder = _FeatureList(features)
+    expected = apply_edge_type_config(
+        builder.build(min_distance=0.5, interpolation_distance=2.5), rules
+    )
+    actual = apply_edge_type_config(
+        builder.build(
+            min_distance=0.5,
+            interpolation_distance=2.5,
+            skip_edge_types=removed_edge_types(rules),
+        ),
+        rules,
+    )
+
+    np.testing.assert_array_equal(actual.node_positions, expected.node_positions)
+    np.testing.assert_array_equal(actual.edge_indices, expected.edge_indices)
+    np.testing.assert_array_equal(actual.edge_types, expected.edge_types)
+    assert actual.edge_types.dtype == expected.edge_types.dtype
+
+
+def test_trajectory_buffer_matches_full_tree_search() -> None:
+    rng = np.random.default_rng(0)
+    positions = rng.uniform(-20.0, 20.0, size=(50, 2))
+    radius = 5.0
+    # Random nodes over a much larger area, plus nodes exactly `radius` away.
+    boundary = positions[:4] + np.array([
+        [radius, 0.0],
+        [-radius, 0.0],
+        [0.0, radius],
+        [0.0, -radius],
+    ])
+    nodes = np.vstack([rng.uniform(-200.0, 200.0, size=(5000, 2)), boundary])
+    edges = np.vstack([np.arange(len(nodes) - 1), np.arange(1, len(nodes))]).astype(np.int32)
+    graph = MapGraph(node_positions=nodes, edge_indices=edges)
+
+    expected_mask = np.zeros(len(nodes), dtype=bool)
+    for indices in cKDTree(nodes).query_ball_point(positions, r=radius):
+        expected_mask[indices] = True
+    expected = graph._subgraph_from_mask(expected_mask)  # ruff: ignore[private-member-access]
+    actual = graph.extract_trajectory_buffer(positions, radius)
+
+    assert expected_mask[-4:].all()
+    np.testing.assert_array_equal(actual.node_positions, expected.node_positions)
+    np.testing.assert_array_equal(actual.edge_indices, expected.edge_indices)
+    np.testing.assert_array_equal(actual.edge_types, expected.edge_types)

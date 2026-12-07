@@ -11,6 +11,7 @@ from pydantic import Field
 
 from prejectory.core.categories import AgentCategory, DatasetSplit
 from prejectory.core.scene import POSITIONS_ONLY
+from prejectory.datasets.shared.files import sorted_files
 from prejectory.processing.loading.base import SceneLoader
 from prejectory.processing.loading.models import (
     DatasetSource,
@@ -23,6 +24,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from prejectory.core.scene import TrajectorySchema
+    from prejectory.processing.maps import MapProvider
+    from prejectory.processing.models import LoaderPlan
 
 
 _SPLIT_DIRS: dict[DatasetSplit, Path] = {
@@ -42,11 +45,32 @@ class Argoverse1LoaderOptions(LoaderOptionsModel):
 class Argoverse1Loader(SceneLoader[list[Path], Argoverse1LoaderOptions]):
     """Loader for Argoverse 1 forecasting trajectories."""
 
+    def __init__(
+        self,
+        *,
+        data_root: Path | str,
+        request: LoaderPlan,
+        map_provider: MapProvider | None = None,
+    ) -> None:
+        super().__init__(data_root=data_root, request=request, map_provider=map_provider)
+        # A split holds up to about 200k files, and both counting and iterating
+        # sources need the listing.
+        self._split_file_cache: dict[DatasetSplit, list[str]] = {}
+
+    @override
+    def __getstate__(self) -> dict[str, object]:
+        """Return the pickled state without the file listing; workers only load sources."""
+        state = self.__dict__.copy()
+        state["_split_file_cache"] = {}
+        return state
+
     @override
     def iter_sources_for(self, split: DatasetSplit) -> Iterable[DatasetSource[list[Path]]]:
         batch_size = self.loader_options.file_batch_size
         for batch_index, batch in enumerate(batched(self._split_files(split), batch_size)):
-            yield DatasetSource(identifier=batch_index * batch_size, payload=list(batch))
+            yield DatasetSource(
+                identifier=batch_index * batch_size, payload=[Path(file) for file in batch]
+            )
 
     @override
     def load_source(self, source: DatasetSource[list[Path]]) -> Iterable[LoadedSourceFrame]:
@@ -101,9 +125,11 @@ class Argoverse1Loader(SceneLoader[list[Path], Argoverse1LoaderOptions]):
     def native_trajectory_schema(cls) -> TrajectorySchema:
         return POSITIONS_ONLY
 
-    def _split_files(self, split: DatasetSplit) -> list[Path]:
-        data_dir = self.root / _SPLIT_DIRS[split]
-        return sorted(data_dir.glob("*.csv")) if data_dir.is_dir() else []
+    def _split_files(self, split: DatasetSplit) -> list[str]:
+        """Return the sorted CSV files of a split."""
+        if split not in self._split_file_cache:
+            self._split_file_cache[split] = sorted_files(self.root / _SPLIT_DIRS[split], ".csv")
+        return self._split_file_cache[split]
 
 
 _SCHEMA: pl.Schema = pl.Schema({

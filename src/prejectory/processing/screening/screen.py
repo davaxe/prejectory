@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from prejectory.config.models import ScreeningConfig
-    from prejectory.processing.screening.base import CleanupRuleBase, SceneCheckRuleBase
+    from prejectory.processing.screening.base import CleanupRuleBase
 
 
 RELATIVE_FRAME_COLUMN: Final[str] = "_screening_relative_frame"
@@ -55,6 +55,7 @@ class ScreeningResult:
     passes_scene: bool
     cleanup: CleanupSceneStats | None = None
     passed_agent_ids: frozenset[int] | None = None
+    """Agents passing every agent rule; not computed (`None`) for rejected scenes."""
 
 
 @dataclass(slots=True, frozen=True)
@@ -113,7 +114,12 @@ def screen_data(
     data: pl.DataFrame,
     scene_screening: ScreeningRuleSet | None,
 ) -> ScreeningResult:
-    """Apply screening to one candidate scene and return structured metadata."""
+    """Apply screening to one candidate scene and return structured metadata.
+
+    Cleanup always runs so its statistics cover every candidate. Scene rules
+    are then checked together, and agent rules only run for scenes that pass
+    them, since most rejected candidates fail a cheap scene-level rule.
+    """
     if scene_screening is None:
         return ScreeningResult(frame=data, passes_scene=True)
 
@@ -121,9 +127,15 @@ def screen_data(
     ctx = ScreeningContext(relative_frame_column=relative_frame_column)
     frame = data.with_columns(ScreeningContext().relative_frame().alias(relative_frame_column))
     frame, cleanup_stats = _apply_cleanup_result(frame, scene_screening.cleanup_rules, ctx)
-    scene_passes = _evaluate_scene_rules(frame, scene_screening.scene_rules, ctx)
-    agent_passes, passed_agent_ids = _evaluate_agent_rules(frame, scene_screening.agent_rules, ctx)
-    passes_scene = bool(frame.height > 0 and all((*scene_passes, *agent_passes)))
+
+    passes_scene = False
+    passed_agent_ids: frozenset[int] | None = None
+    if not frame.is_empty() and _all_pass(
+        frame, [rule.predicate_expr(ctx) for rule in scene_screening.scene_rules]
+    ):
+        passes_scene, passed_agent_ids = _evaluate_agent_rules(
+            frame, scene_screening.agent_rules, ctx
+        )
     frame = frame.drop(relative_frame_column, strict=False)
     return ScreeningResult(
         frame=frame,
@@ -170,32 +182,24 @@ def _filter_cleanup_rule(
     return frame.filter(mask)
 
 
-def _evaluate_scene_rules(
-    frame: pl.DataFrame,
-    rules: tuple[SceneCheckRuleBase, ...],
-    ctx: ScreeningContext,
-) -> tuple[bool, ...]:
-    if frame.is_empty():
-        return tuple(False for _ in rules)
-    return tuple(_first_bool(frame, rule.predicate_expr(ctx)) for rule in rules)
-
-
 def _evaluate_agent_rules(
     frame: pl.DataFrame,
     rules: tuple[AgentCheckRuleBase, ...],
     ctx: ScreeningContext,
-) -> tuple[tuple[bool, ...], frozenset[int] | None]:
-    if frame.is_empty():
-        return tuple(False for _ in rules), frozenset()
+) -> tuple[bool, frozenset[int] | None]:
+    """Return whether a non-empty scene passes all agent rules, and the passing agents."""
     if not rules:
-        return (), _agent_ids(frame)
+        return True, _agent_ids(frame)
 
     agent_pass_exprs: list[pl.Expr] = []
-    scene_passes: list[bool] = []
+    scene_pass_exprs: list[pl.Expr] = []
     for rule in rules:
         agent_pass, scene_pass = _agent_rule_exprs(rule, ctx)
         agent_pass_exprs.append(agent_pass)
-        scene_passes.append(_first_bool(frame, scene_pass))
+        scene_pass_exprs.append(scene_pass)
+
+    if not _all_pass(frame, scene_pass_exprs):
+        return False, None
 
     agent_rule_valid_column = "_prejectory_agent_rule_valid"
     passed_agent_column = "_prejectory_passed_agent"
@@ -213,14 +217,21 @@ def _evaluate_agent_rules(
     passed_agent_ids = frozenset(
         int(agent_id) for agent_id in passed_frame.get_column(AGENT_ID).unique()
     )
-    return tuple(scene_passes), passed_agent_ids
+    return True, passed_agent_ids
 
 
-def _first_bool(frame: pl.DataFrame, expr: pl.Expr) -> bool:
-    result = frame.lazy().select(expr.fill_null(value=False).alias("_result")).collect()
-    if result.is_empty():
-        return False
-    return bool(result.get_column("_result").first())
+def _all_pass(frame: pl.DataFrame, exprs: list[pl.Expr]) -> bool:
+    """Return whether the first value of every predicate is true, in one query.
+
+    A predicate with no values or a null first value fails.
+    """
+    if not exprs:
+        return True
+    result = frame.select([
+        expr.fill_null(value=False).first().alias(f"_prejectory_check_{index}")
+        for index, expr in enumerate(exprs)
+    ])
+    return all(value is True for value in result.row(0))
 
 
 def _agent_count(frame: pl.DataFrame) -> int:

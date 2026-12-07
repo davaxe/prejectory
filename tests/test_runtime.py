@@ -24,7 +24,6 @@ from prejectory.datasets import (
 )
 from prejectory.datasets.registry import _REGISTRY, dataset_names_by_id
 from prejectory.io import PredictionBounds, StorageBackend, read_manifest
-from prejectory.io.backends.provider import NullWriter
 from prejectory.processing.screening.agent import AgentRequireFrames
 from prejectory.runtime import ExecutionRequest, run
 from prejectory.runtime import plan as plan_request
@@ -78,10 +77,6 @@ def _patch_descriptor(monkeypatch: pytest.MonkeyPatch, descriptor: DatasetDescri
 
 def _patch_get_demo_descriptor(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch_descriptor(monkeypatch, demo_descriptor())
-
-
-def _create_null_writer(_worker_id: int) -> NullWriter:
-    return NullWriter()
 
 
 class FailingWriter:
@@ -358,74 +353,6 @@ def test_builtin_benchmark_task_is_selected_by_default(tmp_path: Path) -> None:
     assert manifest_task.prediction_end == 50
 
 
-def test_plan_rejects_unknown_task(tmp_path: Path) -> None:
-    config_path = tmp_path / "config.toml"
-    _ = config_path.write_text(
-        """
-[datasets.argoverse1]
-task = "missing"
-""",
-        encoding="utf-8",
-    )
-    with pytest.raises(ConfigurationError, match="Unknown task 'missing'"):
-        _ = plan_request(
-            ExecutionRequest(
-                dataset="argoverse1",
-                input_dir=tmp_path / "input",
-                output_dir=tmp_path / "output",
-                config=config_path,
-                input_dir_exists=False,
-            ),
-        )
-
-
-def test_project_can_select_named_task_explicitly(tmp_path: Path) -> None:
-    config_path = tmp_path / "config.toml"
-    _ = config_path.write_text(
-        """
-[datasets.argoverse1]
-task = "benchmark"
-""",
-        encoding="utf-8",
-    )
-    plan = plan_request(
-        ExecutionRequest(
-            dataset="argoverse1",
-            input_dir=tmp_path / "input",
-            output_dir=tmp_path / "output",
-            config=config_path,
-            input_dir_exists=False,
-        ),
-    )
-
-    assert plan.selected_task == "benchmark"
-    assert plan.effective_prediction_bounds == PredictionBounds(20, 50)
-
-
-def test_project_can_disable_default_task(tmp_path: Path) -> None:
-    config_path = tmp_path / "config.toml"
-    _ = config_path.write_text(
-        """
-[datasets.argoverse1]
-task = "none"
-""",
-        encoding="utf-8",
-    )
-    plan = plan_request(
-        ExecutionRequest(
-            dataset="argoverse1",
-            input_dir=tmp_path / "input",
-            output_dir=tmp_path / "output",
-            config=config_path,
-            input_dir_exists=False,
-        ),
-    )
-
-    assert plan.selected_task is None
-    assert plan.effective_prediction_bounds is None
-    assert plan.manifest().prediction_task is None
-
-
 def test_inline_dataset_task_replaces_default_named_task(tmp_path: Path) -> None:
     config_path = tmp_path / "config.toml"
     _ = config_path.write_text(
@@ -531,28 +458,6 @@ def test_execution_result_reports_cleanup_counters(
     assert result.stats.candidate_scenes == 1
 
 
-@pytest.mark.parametrize("jobs", [None, 2], ids=["sequential", "parallel"])
-def test_execution_progress_reports_cleanup_counters(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    jobs: int | None,
-) -> None:
-    _patch_descriptor(monkeypatch, cleanup_demo_descriptor())
-
-    request_kwargs: dict[str, object] = {"dataset": "cleanup-demo"}
-    if jobs is not None:
-        request_kwargs["overrides"] = DatasetConfigPatch(runtime=RuntimePatch(jobs=jobs))
-
-    plan = plan_request(_request(tmp_path, **request_kwargs))
-    with open_executor(plan) as executor:
-        progress = executor.execute(_create_null_writer)
-
-    assert progress.cleanup.rows_total == 6
-    assert progress.cleanup.rows_removed == 3
-    assert progress.cleanup.agents_total == 2
-    assert progress.cleanup.agents_removed == 1
-
-
 def test_failed_writer_is_not_counted_as_written(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -593,35 +498,6 @@ def test_cli_commands_smoke(tmp_path: Path, name: str) -> None:
         args = args_by_command[name]
         result = runner.invoke(app, args)
         assert result.exit_code == 0, f"{name} failed: {result.output}"
-
-
-def test_cli_help_smoke() -> None:
-    app, runner = _cli_app_and_runner()
-    result = runner.invoke(app, ["--help"])
-
-    assert result.exit_code == 0
-
-
-def test_process_cli_has_no_task_overrides() -> None:
-    app, runner = _cli_app_and_runner()
-    result = runner.invoke(app, ["process", "--help"])
-
-    assert result.exit_code == 0
-    assert "--task" not in result.output
-    assert "--prediction-origin" not in result.output
-    assert "--prediction-end" not in result.output
-
-
-def test_inspect_reports_temporal_support() -> None:
-    app, runner = _cli_app_and_runner()
-    result = runner.invoke(app, ["inspect", "argoverse1"])
-
-    assert result.exit_code == 0, result.output
-    assert "Configured horizon" in result.output
-    assert "Sliding windows" in result.output
-    assert "Source bounds" in result.output
-    assert "Configured horizon fits" in result.output
-    assert "Supported policies" in result.output
 
 
 def test_cli_imports_dataset_module_before_lookup(

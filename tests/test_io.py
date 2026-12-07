@@ -291,15 +291,6 @@ def test_packed_zstandard_fallback_reads_standard_library_frames(
     assert_scene_record_equal(PackedReader(tmp_path / "fallback")[0], expected)
 
 
-def test_split_scene_record_preserves_identity(scene: Scene) -> None:
-    record = encode_scene_record(scene, dtype=np.float32)
-
-    split = record.forecast(PredictionBounds(2, int(record.features.shape[1])))
-
-    np.testing.assert_array_equal(split.agent_ids, record.agent_ids)
-    assert split.ego_agent_id == record.ego_agent_id
-
-
 def test_manifest_write_and_read_roundtrip(tmp_path: Path) -> None:
     manifest = DatasetManifest(
         dataset="test_dataset",

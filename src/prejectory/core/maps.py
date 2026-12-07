@@ -431,11 +431,25 @@ class MapGraph:
         if self.num_nodes == 0:
             return self.copy()
 
+        # Only nodes in the positions' bounding box widened by `radius` can be
+        # within reach; for city-scale maps they are a small fraction of the
+        # graph. The tiny extra margin keeps rounding from excluding a node on
+        # the boundary.
+        margin = radius * (1.0 + 1e-9) + 1e-9
+        lower = positions.min(axis=0) - margin
+        upper = positions.max(axis=0) + margin
+        nodes = self.node_positions
+        candidates = np.flatnonzero(((nodes >= lower) & (nodes <= upper)).all(axis=1))
+
         within_mask = np.zeros(self.num_nodes, dtype=bool)
-        tree = cKDTree(self.node_positions)
-        neighbor_groups = tree.query_ball_point(positions, r=radius)
-        for node_indices in neighbor_groups:
-            within_mask[node_indices] = True
+        if candidates.size:
+            # Count positions near each candidate node rather than listing the
+            # nodes near each position: the lists hold every (position, node)
+            # pair, which for long trajectories and wide radii runs to millions.
+            # The distance is symmetric, so the same pairs are within `radius`.
+            tree = cKDTree(np.unique(positions, axis=0))
+            counts = tree.query_ball_point(nodes[candidates], r=radius, return_length=True)
+            within_mask[candidates] = counts > 0
 
         return self._subgraph_from_mask(within_mask)
 

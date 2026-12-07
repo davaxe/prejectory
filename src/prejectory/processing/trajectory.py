@@ -50,6 +50,26 @@ class TrajectoryProcessingStages:
         current = _attach_scene_id(current, self.state)
         yield from _collect_non_empty(_iter_candidate_frames(current, self.state))
 
+    def drops_before_screening(self, frame: pl.DataFrame) -> bool:
+        """Return whether lane-change sampling drops this candidate whatever screening keeps.
+
+        Cleanup only removes rows, so a candidate with too few lane-change
+        events before screening cannot become a positive scene after it. If it
+        is not a kept negative either, `iter_output_frames` would drop it, and
+        screening it is wasted work.
+        """
+        config = self.state.scenes.lane_change
+        scene_id_column = self.state.scene_id_column
+        if (
+            config is None
+            or scene_id_column is None
+            or not _uses_lane_change_sampling(self.state.plan)
+        ):
+            return False
+        if frame.is_empty() or frame[scene_id_column][0] % config.negative_keep_every == 0:
+            return False
+        return frame[_LANE_CHANGE_EVENT_COLUMN].sum() < config.required_lane_changes
+
     def screen(self, frame: pl.DataFrame) -> ScreeningResult:
         """Screen one candidate scene frame and return structured metadata."""
         return screen_data(frame, scene_screening=self.screening)
@@ -60,11 +80,14 @@ class TrajectoryProcessingStages:
         current = _filter_lane_change_scenes(current, self.state)
         current = _resample_output(current, self.state)
 
+        # Candidates from `iter_prescreen_frames` hold exactly one scene; only
+        # regroup frames that really hold several.
+        scene_id_column = self.state.scene_id_column
         frames: Iterable[pl.LazyFrame]
-        if self.state.scene_id_column is None:
+        if scene_id_column is None or frame.get_column(scene_id_column).n_unique() <= 1:
             frames = (current,)
         else:
-            frames = _iter_grouped_lazyframes(current, self.state.scene_id_column)
+            frames = _iter_grouped_lazyframes(current, scene_id_column)
 
         if self.state.drop_columns:
             frames = (
