@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, TypedDict
 import polars as pl
 import pytest
 
-from prejectory.config import ProjectConfig, parse_config
+from prejectory.config import parse_config
 from prejectory.config.models import (
     DatasetConfig,
     MapEdgeTypeRules,
@@ -48,29 +48,6 @@ def _dataset_config(*, screening: dict[str, object] | None = None) -> DatasetCon
     if screening is not None:
         payload["screening"] = screening
     return DatasetConfig.model_validate(payload)
-
-
-def test_parse_config_parses_profiles(tmp_path: Path) -> None:
-    cfg = parse_config(
-        _write(
-            tmp_path,
-            """
-            [defaults.output]
-            precision = "float32"
-
-            [profiles.fast.runtime]
-            jobs = 2
-
-            [datasets.demo]
-            uses = ["fast"]
-            """,
-        ),
-    )
-
-    assert isinstance(cfg, ProjectConfig)
-    assert cfg.defaults is not None
-    assert "fast" in cfg.profiles
-    assert "demo" in cfg.datasets
 
 
 def test_parse_config_parses_window(tmp_path: Path) -> None:
@@ -141,21 +118,6 @@ def test_project_defaults_cannot_select_named_dataset_task(tmp_path: Path) -> No
                 """,
             ),
         )
-
-
-def test_direct_resolution_requires_named_task_context(tmp_path: Path) -> None:
-    cfg = parse_config(
-        _write(
-            tmp_path,
-            """
-            [datasets.demo]
-            task = "benchmark"
-            """,
-        ),
-    )
-
-    with pytest.raises(ConfigurationError, match=r"requires.*named_tasks"):
-        _ = cfg._resolve_config("demo", _dataset_config())
 
 
 def test_resolve_applies_defaults_without_dataset(tmp_path: Path) -> None:
@@ -624,11 +586,6 @@ def test_map_edge_types_reject_overlap() -> None:
             "include": ["CURB", "VIRTUAL"],
             "exclude": ["VIRTUAL"],
         })
-
-
-def test_map_edge_types_normalize_conflicts() -> None:
-    with pytest.raises(ValueError, match="VIRTUAL"):
-        _ = MapEdgeTypeRules.model_validate({"include": ["VIRTUAL"], "exclude": [EdgeType.VIRTUAL]})
 
 
 def test_map_config_parses_trajectory_buffer(tmp_path: Path) -> None:

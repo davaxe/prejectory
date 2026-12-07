@@ -2,12 +2,11 @@ from __future__ import annotations
 
 from dataclasses import fields, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, NotRequired, override
+from typing import TYPE_CHECKING, override
 
 import numpy as np
 import polars as pl
 from pydantic import Field
-from typing_extensions import TypedDict
 
 from prejectory.config.models import (
     DatasetConfig,
@@ -19,7 +18,7 @@ from prejectory.config.models import (
     ScreeningConfig,
     WindowConfig,
 )
-from prejectory.core.categories import AgentCategory, AgentCategoryLike
+from prejectory.core.categories import AgentCategory
 from prejectory.core.maps import MapGraph
 from prejectory.core.scene import CANONICAL, Scene, TrajectorySchema
 from prejectory.datasets import DatasetDescriptor, DatasetFeatureSupport
@@ -34,21 +33,7 @@ from prejectory.processing.screening.agent import MinObservations
 from prejectory.processing.screening.cleanup import ExcludeCategories
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
-
-
-class AgentData(TypedDict):
-    id: int
-    x: Sequence[float]
-    y: Sequence[float]
-    category: AgentCategoryLike
-    frame: NotRequired[Sequence[int]]
-    vx: NotRequired[Sequence[float]]
-    vy: NotRequired[Sequence[float]]
-    ax: NotRequired[Sequence[float]]
-    ay: NotRequired[Sequence[float]]
-    yaw: NotRequired[Sequence[float]]
-    lane_id: NotRequired[Sequence[int]]
+    from collections.abc import Iterable
 
 
 class DemoOptions(LoaderOptionsModel):
@@ -253,36 +238,6 @@ def make_scene(*, passed_agent_ids: frozenset[int] | None = None) -> Scene:
         passed_agent_ids=passed_agent_ids,
         ego_agent_id=10,
     )
-
-
-def make_scene_df(*agent_data: AgentData) -> pl.DataFrame:
-    optional_fields = {"frame", "vx", "vy", "ax", "ay", "yaw"}
-    per_agent_rows: list[pl.DataFrame] = []
-    present_optional_fields = {
-        field for agent in agent_data for field in optional_fields if field in agent
-    }
-    for agent in agent_data:
-        n = len(agent["x"])
-        data = {
-            "frame": _get_frames(agent),
-            "id": [agent["id"]] * n,
-            "x": agent["x"],
-            "y": agent["y"],
-            "agent_category": [AgentCategory.from_value(agent["category"]).value] * n,
-        }
-        for field in present_optional_fields:
-            data[field] = agent.get(field, [None] * n)
-
-        per_agent_rows.append(pl.DataFrame(data))
-
-    return pl.concat(per_agent_rows, how="vertical") if per_agent_rows else pl.DataFrame()
-
-
-def _get_frames(agent: AgentData) -> list[int]:
-    observations = len(agent["x"])
-    if "frame" in agent:
-        return list(agent["frame"])
-    return list(range(observations))
 
 
 def assert_scene_record_equal(actual: SceneRecord, expected: SceneRecord) -> None:

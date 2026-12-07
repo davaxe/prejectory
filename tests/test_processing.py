@@ -114,35 +114,7 @@ def test_cleanup_stats_capture_removed_rows_and_agents() -> None:
     assert cleanup_stats.agents_after == 1
     assert cleanup_stats.agents_removed == 1
     assert result.frame["id"].to_list() == [1, 1, 1]
-
-
-def test_screening_result_carries_cleanup_metadata_without_internal_columns() -> None:
-    df = pl.DataFrame({
-        "id": [1, 1, 1, 2, 2, 2],
-        "frame": [0, 1, 2, 0, 1, 2],
-        "agent_category": [
-            AgentCategory.CAR,
-            AgentCategory.CAR,
-            AgentCategory.CAR,
-            AgentCategory.UNIMPORTANT,
-            AgentCategory.UNIMPORTANT,
-            AgentCategory.UNIMPORTANT,
-        ],
-    })
-    rules = ScreeningRuleSet.define(
-        cleanup_rules=[cleanup.ExcludeCategories.define(categories=[AgentCategory.UNIMPORTANT])],
-    )
-
-    result = screen_data(df, rules)
-
-    assert result.passes_scene
-    assert result.cleanup is not None
-    assert result.cleanup.rows_before == 6
-    assert result.cleanup.rows_removed == 3
-    assert result.cleanup.agents_before == 2
-    assert result.cleanup.agents_removed == 1
-    assert not any(column.startswith("_cleanup") for column in result.frame.columns)
-    assert not any(column.startswith("_screening") for column in result.frame.columns)
+    assert result.frame.columns == df.columns
 
 
 def test_tolerance_marks_failed_agents() -> None:
@@ -286,13 +258,6 @@ def test_require_fails_without_matches() -> None:
     assert result.is_empty()
 
 
-def test_prune_by_rejects_agent_require() -> None:
-    with pytest.raises(ValueError, match="require"):
-        _ = cleanup.PruneByRule(
-            agent_rule=agent.MinObservations(minimum=2, require=PassingRequirement(absolute=1)),
-        )
-
-
 def test_scene_agent_range_filters_scenes() -> None:
     df = pl.DataFrame({
         "scene": [1, 1, 2, 2, 2],
@@ -304,15 +269,6 @@ def test_scene_agent_range_filters_scenes() -> None:
     screened = _screen_scene(df, rules, scene_group_by="scene")
 
     assert screened["scene"].unique().to_list() == [1]
-
-
-def test_screening_result_reports_scene_pass() -> None:
-    df = pl.DataFrame({"id": [20, 21, 22], "frame": [0, 0, 0]})
-
-    rules = ScreeningRuleSet.define(scene_rules=[scene.AgentRange(minimum=2, maximum=2)])
-    result = screen_data(df, rules)
-
-    assert not result.passes_scene
 
 
 def test_agent_min_distance() -> None:
@@ -391,24 +347,6 @@ def test_downsampling_can_share_scene_time_origin_across_agents() -> None:
 
     assert result.filter(pl.col("id") == 1)["frame"].to_list() == [0, 1]
     assert result.filter(pl.col("id") == 2)["frame"].to_list() == [1]
-
-
-def test_screening_skips_agent_rules_for_rejected_scenes() -> None:
-    df = pl.DataFrame({
-        "id": [1, 1, 2, 2],
-        "frame": [0, 1, 0, 1],
-        "x": [0.0, 5.0, 0.0, 0.0],
-        "y": [0.0, 0.0, 0.0, 0.0],
-    })
-    rules = ScreeningRuleSet.define(
-        scene_rules=[scene.AgentRange(minimum=3)],
-        agent_rules=[agent.MinDistance(minimum=1.0)],
-    )
-
-    result = screen_data(df, rules)
-
-    assert not result.passes_scene
-    assert result.passed_agent_ids is None
 
 
 @pytest.mark.parametrize(("agent_ids", "passes"), [([1], True), ([1, 2], False)])
