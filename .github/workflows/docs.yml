@@ -4,30 +4,29 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: read
   pages: write
   id-token: write
 
-jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+# One deployment at a time; a newer push waits instead of racing an older one.
+concurrency:
+  group: pages
+  cancel-in-progress: false
 
+jobs:
+  build:
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v7
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version-file: pyproject.toml
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v7
         with:
+          python-version: "3.14"
           enable-cache: true
 
       - name: Install documentation dependencies
@@ -44,6 +43,17 @@ jobs:
         with:
           path: site
 
+  # A separate job sees the finished artifact, and re-running it on failure
+  # deploys the same artifact instead of uploading a second one.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
       - name: Deploy to GitHub Pages
         uses: actions/deploy-pages@v5
         id: deployment
